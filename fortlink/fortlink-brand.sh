@@ -96,5 +96,18 @@ RC=flutter/windows/runner/Runner.rc
 echo "== 6. Workflow: niente build notturne automatiche nel fork =="
 sed -i '/^  schedule:/,/^    - cron:.*/d' .github/workflows/flutter-nightly.yml
 
+echo "== 7. Windows: rinomina rustdesk.exe in $APP_NAME.exe anche alla prima installazione =="
+python3 - <<'PY'
+p = 'src/platform/windows.rs'
+s = open(p).read()
+if '{copy_exe}\n{rename_exe}\nreg add {subkey} /f\n' not in s:
+    a = 'md \\"{path}\\"\n{copy_exe}\nreg add {subkey} /f\n'
+    b = '        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,\n        import_config = get_import_config(&exe),\n'
+    assert s.count(a) == 1 and s.count(b) == 1, "install_me cambiato upstream: controllare a mano"
+    s = s.replace(a, 'md \\"{path}\\"\n{copy_exe}\n{rename_exe}\nreg add {subkey} /f\n', 1)
+    s = s.replace(b, b.replace('        import_config', '        rename_exe = rename_exe_cmd(&src_exe, &path)?,\n        import_config'), 1)
+    open(p, 'w').write(s)
+PY
+
 rm -rf "$TMP"
 echo "OK - branding $APP_NAME applicato."
