@@ -4,3 +4,4 @@ build 3 - 2026-11-29 11:29:27 - nuova icona allineata al logo Infoservice
 build 4 - 2026-11-29 13:14:47 - fix macOS (build.py FortLink.app), release per build
 build 5 - 2026-11-29 16:30:22 - fix installazione Windows (FortLink.exe)
 build 6 - 2026-11-29 16:44:42 - Linux: nome interno RustDesk (servizio/pacchetto coerenti) + fix Windows
+build 7 - 2026-11-29 17:51:30 - macOS: icona .icns + firma ad-hoc (avvio su Apple Silicon)

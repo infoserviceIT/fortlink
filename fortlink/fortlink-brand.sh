@@ -114,5 +114,29 @@ if '{copy_exe}\n{rename_exe}\nreg add {subkey} /f\n' not in s:
     open(p, 'w').write(s)
 PY
 
+echo "== 8. macOS: AppIcon.icns e firma ad-hoc dopo la copia del servizio =="
+# icona macOS: corpo 824/1024 centrato su trasparente (griglia Apple)
+png 824 "$TMP/mac824.png"
+python3 - "$TMP/mac824.png" flutter/macos/Runner/AppIcon.icns <<'PY'
+import sys
+from PIL import Image
+body = Image.open(sys.argv[1]).convert("RGBA")
+im = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+im.paste(body, (100, 100), body)
+im.save(sys.argv[2], format="ICNS", sizes=[(16,16),(32,32),(64,64),(128,128),(256,256),(512,512),(1024,1024)])
+PY
+# senza certificato Apple la firma automatica si rompe quando build.py copia "service"
+# nel bundle: su Apple Silicon l'app viene chiusa all'avvio. Firma ad-hoc prima del dmg.
+python3 - <<'PY'
+p = '.github/workflows/flutter-build.yml'
+s = open(p).read()
+mark = '          create-dmg --icon "FortLink.app" 200 190 --hide-extension "FortLink.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg'
+sign = '          codesign --force --deep --sign - ./flutter/build/macos/Build/Products/Release/FortLink.app\n          codesign --verify --deep --strict ./flutter/build/macos/Build/Products/Release/FortLink.app\n'
+if 'codesign --force --deep --sign - ./flutter' not in s:
+    assert s.count(mark) == 1, "step create unsigned dmg cambiato upstream"
+    s = s.replace(mark, sign + mark, 1)
+    open(p, 'w').write(s)
+PY
+
 rm -rf "$TMP"
 echo "OK - branding $APP_NAME applicato."
