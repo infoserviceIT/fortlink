@@ -28,7 +28,12 @@ if 'fn apply_fortlink_builtin' not in s:
     fn = f"""// FortLink: configurazione integrata (server, chiave, API, nome app).
 // Applicata a ogni avvio prima di qualsiasi custom client.
 pub fn apply_fortlink_builtin() {{
-    *config::APP_NAME.write().unwrap() = "{app}".to_owned();
+    // Su Linux il nome interno resta "RustDesk": pacchetti .deb/AppImage, servizio
+    // systemd (rustdesk.service) e processi usano quel nome.
+    #[cfg(not(target_os = "linux"))]
+    {{
+        *config::APP_NAME.write().unwrap() = "{app}".to_owned();
+    }}
     let mut s = config::OVERWRITE_SETTINGS.write().unwrap();
     s.insert("custom-rendezvous-server".to_owned(), "{ids}".to_owned());
     s.insert("key".to_owned(), "{key}".to_owned());
