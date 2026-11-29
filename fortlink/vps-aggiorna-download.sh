@@ -76,9 +76,15 @@ work = sys.argv[1]
 rels = [r for r in json.load(open(f"{work}/release.json")) if r["tag_name"].startswith("fortlink-") and r["tag_name"] != "fortlink-latest"]
 rels.sort(key=lambda r: r["created_at"], reverse=True)
 names = {}
+tag_di = {}
 for r in rels:  # dalla piu' recente: la prima occorrenza vince
     for a in r["assets"]:
-        names.setdefault(a["name"], a["browser_download_url"])
+        if a["name"] not in names:
+            names[a["name"]] = a["browser_download_url"]
+            tag_di[a["browser_download_url"]] = r["tag_name"]
+# aggiornamento automatico: build FortLink da annunciare ai client = release dell'installer
+# Windows pubblicato, solo se contiene i metadati firmati (rustdesk-update.json + .sig)
+firmate = {r["tag_name"] for r in rels if {"rustdesk-update.json", "rustdesk-update.json.sig"} <= {a["name"] for a in r["assets"]}}
 want = {  # nome /scarica  ->  regex sul nome dell'asset (in ordine di preferenza)
  "assistenza-windows": [r"-x86_64\.exe$"],
  "windows-arm":        [r"-aarch64\.exe$"],
@@ -95,6 +101,12 @@ for k, pats in want.items():
         if hit:
             sel[k] = names[hit[-1]]; break
 json.dump(sel, open(f"{work}/sel.json", "w"), indent=1)
+annuncio = None
+w = sel.get("assistenza-windows")
+if w and tag_di.get(w) in firmate and re.fullmatch(r"fortlink-b\d+", tag_di[w]):
+    annuncio = int(tag_di[w][len("fortlink-b"):])
+json.dump({"build": annuncio}, open(f"{work}/annuncio.json", "w"))
+print(f"  aggiornamento automatico: {'build ' + str(annuncio) if annuncio else 'nessuna build firmata da annunciare'}")
 for k, v in sel.items(): print(f"  {k:20s} <- {v.rsplit('/',1)[-1]}")
 missing = [k for k in want if k not in sel]
 if missing: print("  (non ancora nella release, restano i file attuali:", ", ".join(missing), ")")
@@ -158,5 +170,18 @@ PY
   fi
 else
   echo "  index.html della landing non trovato: aggiornala a mano"
+fi
+echo "== 6. Annuncio aggiornamento automatico (aggiornamenti/ultima.json) =="
+if [ -n "$LANDING" ]; then
+  B=$(python3 -c "import json; print(json.load(open('$WORK/annuncio.json'))['build'] or '')")
+  D="$(dirname "$LANDING")/aggiornamenti"
+  if [ -z "$B" ]; then echo "  nessuna build firmata: annuncio invariato"
+  elif [ "$PROVA" = 1 ]; then echo "  [PROVA] $D/ultima.json -> build $B"
+  else
+    mkdir -p "$D"
+    printf '{"build":%s,"pubblicata":"%s"}\n' "$B" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$D/ultima.json.tmp"
+    chmod 644 "$D/ultima.json.tmp"; mv "$D/ultima.json.tmp" "$D/ultima.json"
+    echo "  OK i client FortLink installati si aggiorneranno alla build $B (entro 24 ore, a sessioni chiuse)"
+  fi
 fi
 echo "Fatto. Prova: https://fortlink.infoservicelab.it/"

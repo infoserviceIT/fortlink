@@ -12,6 +12,8 @@ ID_SERVER="fortlink.infoservicelab.it"
 PUB_KEY="VKrZNULB0xERO79HUApQDY6SYz4AoRuOGGF2F0a4+eQ="
 API_SERVER="https://fortlink.infoservicelab.it"
 ANDROID_APP_ID="it.infoservicelab.fortlink"
+# chiave pubblica ed25519 degli aggiornamenti FortLink (la privata e' solo nei Secrets di GitHub)
+UPDATE_PUBKEY="188, 93, 37, 102, 67, 176, 42, 140, 146, 144, 122, 15, 224, 117, 128, 10, 112, 97, 220, 25, 210, 97, 148, 156, 103, 58, 243, 64, 192, 84, 119, 25"
 
 BR="$(cd "$BR" && pwd)"; cd "$SRC"
 ICON="$BR/icon.svg"
@@ -121,6 +123,65 @@ if 'codesign --force --deep --sign - ./flutter' not in s:
     s = s.replace(mark, sign + mark, 1)
     open(p, 'w').write(s)
 PY
+
+echo "== 9. Aggiornamento automatico FortLink (chiave di firma e release propri) =="
+python3 - "$UPDATE_PUBKEY" <<'PY'
+import re, sys
+pk = sys.argv[1]
+def sub(path, old, new, count=1):
+    s = open(path).read()
+    if new in s:
+        return
+    assert s.count(old) == count, f"{path}: punto non trovato ({old[:60]!r}) - controllare a mano"
+    s = s.replace(old, new)
+    open(path, 'w').write(s)
+
+# 9a. il client accetta solo metadati firmati con la chiave FortLink
+p = 'src/update_metadata.rs'
+s = open(p).read()
+if pk not in s:
+    s2 = re.sub(r'(key_id: "2026-ed25519-main",\s*algorithm: SIGNATURE_ALGORITHM,\s*public_key: \[)[^\]]*(\])',
+                lambda m: m.group(1) + "\n        " + pk + ",\n    " + m.group(2), s, count=1, flags=re.S)
+    assert s2 != s, "chiave di aggiornamento non trovata in update_metadata.rs"
+    open(p, 'w').write(s2)
+
+# 9b. release FortLink su GitHub
+sub('src/updater/artifact.rs',
+    '"https://github.com/rustdesk/rustdesk/releases/download/{release_id}/"',
+    '"https://github.com/infoserviceIT/fortlink/releases/download/{release_id}/"')
+sub('src/common.rs',
+    '        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,\n',
+    '        ["infoserviceIT", "fortlink", "releases", "tag", release_id] => *release_id,\n'
+    '        ["rustdesk", "rustdesk", "releases", "tag", release_id] => *release_id,\n')
+
+# 9c. versioni FortLink "fortlink-b<N>" -> "0.0.<N>" (firmata cosi' nei metadati)
+sub('src/common.rs',
+    "pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<String> {\n",
+    "pub(crate) fn display_version_from_release_id(release_id: &str) -> ResultType<String> {\n"
+    "    if let Some(n) = release_id.strip_prefix(\"fortlink-b\") {\n"
+    "        let n: u16 = n.parse()?;\n"
+    "        if n == 0 {\n"
+    "            bail!(\"Release id has invalid FortLink build: {}\", release_id);\n"
+    "        }\n"
+    "        return Ok(format!(\"0.0.{}\", n));\n"
+    "    }\n")
+
+# 9d. controllo versione dal server Infoservice (anche per il client personalizzato)
+sub('src/common.rs',
+    "pub fn check_software_update() {\n    if is_custom_client() {\n        return;\n    }\n",
+    "pub fn check_software_update() {\n")
+sub('src/common.rs',
+    "std::thread::spawn(move || allow_err!(do_check_software_update()));",
+    "std::thread::spawn(move || allow_err!(fortlink_check_update()));")
+sub('src/updater.rs', "    do_check_software_update()?;\n", "    crate::common::fortlink_check_update()?;\n")
+sub('src/updater.rs', "if let Err(e) = do_check_software_update() {", "if let Err(e) = crate::common::fortlink_check_update() {")
+sub('src/updater.rs', "use crate::common::do_check_software_update;\n", "#[allow(unused_imports)]\nuse crate::common::do_check_software_update;\n")
+PY
+
+# 9e. numero di build FortLink scritto nel client in compilazione
+grep -q 'FORTLINK_BUILD:' .github/workflows/flutter-build.yml || \
+  sed -i '0,/^env:$/s//env:\n  FORTLINK_BUILD: "${{ github.run_number }}"/' .github/workflows/flutter-build.yml
+grep -q 'FORTLINK_BUILD:' .github/workflows/flutter-build.yml || { echo "ERRORE: FORTLINK_BUILD non inserito"; exit 1; }
 
 rm -rf "$TMP"
 echo "OK - branding $APP_NAME applicato."

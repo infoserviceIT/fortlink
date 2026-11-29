@@ -6,3 +6,4 @@ build 5 - 2026-11-29 16:30:22 - fix installazione Windows (FortLink.exe)
 build 6 - 2026-11-29 16:44:42 - Linux: nome interno RustDesk (servizio/pacchetto coerenti) + fix Windows
 build 7 - 2026-11-29 17:51:30 - macOS: icona .icns + firma ad-hoc (avvio su Apple Silicon)
 build 8 - 2026-11-29 22:33:15 - codice installazione da nome file + assistenza rapida (FortLink-Assistenza.exe)
+build 9 - 2026-11-29 22:50:04 - aggiornamento automatico firmato FortLink + assistenza rapida + codici
