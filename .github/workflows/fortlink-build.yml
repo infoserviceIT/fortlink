@@ -1,11 +1,11 @@
 name: FortLink Build
 
-# Avvio: push di un tag "fortlink-v*" (es. fortlink-v1) oppure manuale da Actions.
+# Avvio: modifica di fortlink/build-trigger.txt su master, oppure manuale da Actions.
 # Gli installer finiscono nella release "fortlink-latest".
 on:
   push:
-    tags:
-      - "fortlink-v*"
+    branches: [master]
+    paths: ["fortlink/build-trigger.txt"]
   workflow_dispatch:
 
 jobs:
