@@ -18,35 +18,19 @@ ICON="$BR/icon.svg"
 TMP="$(mktemp -d)"
 png() { rsvg-convert -w "$1" -h "$1" "$ICON" -o "$2"; }
 
-echo "== 1. Configurazione integrata (src/common.rs) =="
-python3 - "$APP_NAME" "$ID_SERVER" "$PUB_KEY" "$API_SERVER" <<'PY'
+echo "== 1. Configurazione integrata (src/common.rs, da fortlink/common-fortlink.rs) =="
+# il blocco contiene server, chiave, API e nome: se cambiano, modificare fortlink/common-fortlink.rs
+python3 - "$BR/common-fortlink.rs" "$API_SERVER" <<'PY'
 import sys
-app, ids, key, api = sys.argv[1:5]
+blocco, api = open(sys.argv[1]).read(), sys.argv[2]
 p = 'src/common.rs'
 s = open(p).read()
 if 'fn apply_fortlink_builtin' not in s:
-    fn = f"""// FortLink: configurazione integrata (server, chiave, API, nome app).
-// Applicata a ogni avvio prima di qualsiasi custom client.
-pub fn apply_fortlink_builtin() {{
-    // Su Linux il nome interno resta "RustDesk": pacchetti .deb/AppImage, servizio
-    // systemd (rustdesk.service) e processi usano quel nome.
-    #[cfg(not(target_os = "linux"))]
-    {{
-        *config::APP_NAME.write().unwrap() = "{app}".to_owned();
-    }}
-    let mut s = config::OVERWRITE_SETTINGS.write().unwrap();
-    s.insert("custom-rendezvous-server".to_owned(), "{ids}".to_owned());
-    s.insert("key".to_owned(), "{key}".to_owned());
-    s.insert("api-server".to_owned(), "{api}".to_owned());
-}}
-
-pub fn load_custom_client() {{
-    apply_fortlink_builtin();
-"""
     a = 'pub fn load_custom_client() {\n'
     b = 'pub fn read_custom_client(config: &str) {\n'
     assert s.count(a) == 1 and s.count(b) == 1, "punti di aggancio non trovati in common.rs"
-    s = s.replace(a, fn, 1).replace(b, b + '    apply_fortlink_builtin();\n', 1)
+    s = s.replace(a, blocco + a + '    apply_fortlink_builtin();\n', 1)
+    s = s.replace(b, b + '    apply_fortlink_builtin();\n', 1)
 s = s.replace('"https://admin.rustdesk.com".to_owned()', f'"{api}".to_owned()')
 open(p, 'w').write(s)
 PY
