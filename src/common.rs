@@ -1317,7 +1317,7 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "https://admin.rustdesk.com".to_owned()
+    "https://fortlink.infoservicelab.it".to_owned()
 }
 
 #[inline]
@@ -2515,7 +2515,18 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+// FortLink: configurazione integrata (server, chiave, API, nome app).
+// Applicata a ogni avvio prima di qualsiasi custom client.
+pub fn apply_fortlink_builtin() {
+    *config::APP_NAME.write().unwrap() = "FortLink".to_owned();
+    let mut s = config::OVERWRITE_SETTINGS.write().unwrap();
+    s.insert("custom-rendezvous-server".to_owned(), "fortlink.infoservicelab.it".to_owned());
+    s.insert("key".to_owned(), "VKrZNULB0xERO79HUApQDY6SYz4AoRuOGGF2F0a4+eQ=".to_owned());
+    s.insert("api-server".to_owned(), "https://fortlink.infoservicelab.it".to_owned());
+}
+
 pub fn load_custom_client() {
+    apply_fortlink_builtin();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2614,6 +2625,7 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    apply_fortlink_builtin();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;

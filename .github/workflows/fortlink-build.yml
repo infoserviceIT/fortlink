@@ -1,0 +1,17 @@
+name: FortLink Build
+
+# Avvio: push di un tag "fortlink-v*" (es. fortlink-v1) oppure manuale da Actions.
+# Gli installer finiscono nella release "fortlink-latest".
+on:
+  push:
+    tags:
+      - "fortlink-v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      upload-artifact: true
+      upload-tag: "fortlink-latest"
