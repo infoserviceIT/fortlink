@@ -1,7 +1,7 @@
 name: FortLink Build
 
 # Avvio: modifica di fortlink/build-trigger.txt su master, oppure manuale da Actions.
-# Gli installer finiscono nella release "fortlink-latest".
+# Gli installer finiscono nella release "fortlink-release".
 on:
   push:
     branches: [master]
@@ -19,4 +19,4 @@ jobs:
     secrets: inherit
     with:
       upload-artifact: true
-      upload-tag: "fortlink-latest"
+      upload-tag: "fortlink-release"

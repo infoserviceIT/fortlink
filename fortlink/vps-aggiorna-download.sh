@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# FortLink - aggiorna i download e la landing su fortlink.infoservicelab.it
+# Da lanciare sulla VPS come root:
+#   curl -fsSL https://raw.githubusercontent.com/infoserviceIT/fortlink/master/fortlink/vps-aggiorna-download.sh | sudo bash
+# Opzioni (variabili d'ambiente): PROVA=1 mostra cosa farebbe senza modificare nulla.
+set -euo pipefail
+
+REPO="infoserviceIT/fortlink"
+TAG="fortlink-release"
+RAW="https://raw.githubusercontent.com/$REPO/master/fortlink"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+PROVA="${PROVA:-0}"
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+
+[ "$(id -u)" = 0 ] || { echo "Lancia come root (sudo)."; exit 1; }
+command -v python3 >/dev/null || { echo "Serve python3"; exit 1; }
+
+echo "== 1. Leggo la configurazione di nginx =="
+NGX_CONT=""
+if command -v nginx >/dev/null 2>&1 && nginx -T >"$WORK/nginx.txt" 2>/dev/null; then
+  echo "nginx sul sistema host"
+else
+  NGX_CONT="$(docker ps --format '{{.Names}} {{.Image}}' | awk 'tolower($0) ~ /nginx/ {print $1; exit}')"
+  [ -n "$NGX_CONT" ] || { echo "nginx non trovato (né host né Docker)"; exit 1; }
+  docker exec "$NGX_CONT" nginx -T >"$WORK/nginx.txt" 2>/dev/null
+  docker inspect "$NGX_CONT" --format '{{range .Mounts}}{{.Destination}}|{{.Source}}{{"\n"}}{{end}}' >"$WORK/mounts.txt"
+  echo "nginx nel container Docker: $NGX_CONT"
+fi
+
+echo "== 2. Cerco i file di /scarica/* e la landing =="
+python3 - "$WORK" <<'PY'
+import re, sys, os, json
+work = sys.argv[1]
+conf = open(f"{work}/nginx.txt", errors="replace").read()
+mounts = []
+if os.path.exists(f"{work}/mounts.txt"):
+    for l in open(f"{work}/mounts.txt"):
+        if "|" in l:
+            d, s = l.strip().split("|", 1)
+            mounts.append((d.rstrip("/"), s.rstrip("/")))
+    mounts.sort(key=lambda m: -len(m[0]))
+def host(p):
+    for d, s in mounts:
+        if p == d or p.startswith(d + "/"):
+            return s + p[len(d):]
+    return p
+# blocchi server di fortlink.infoservicelab.it
+blocks = re.split(r'\n\s*server\s*\{', conf)
+srv = [b for b in blocks if 'fortlink.infoservicelab.it' in b]
+text = "\n".join(srv) if srv else conf
+res = {"files": {}, "landing": None}
+for m in re.finditer(r'location\s+(=\s*|\^~\s*)?(/scarica/[\w\-\.]+)\s*\{(.*?)\}', text, re.S):
+    name = m.group(2).split("/")[-1]; body = m.group(3)
+    a = re.search(r'\balias\s+([^;]+);', body)
+    if a:
+        res["files"][name] = host(a.group(1).strip().strip('"'))
+roots = re.findall(r'location\s+/\s*\{[^}]*?\broot\s+([^;]+);', text, re.S) or re.findall(r'^\s*root\s+([^;]+);', text, re.M)
+for r in roots:
+    p = host(r.strip().strip('"')) + "/index.html"
+    if os.path.exists(p):
+        res["landing"] = p; break
+json.dump(res, open(f"{work}/map.json", "w"), indent=1)
+print(json.dumps(res, indent=1))
+PY
+
+python3 -c "import json,sys; m=json.load(open('$WORK/map.json')); sys.exit(0 if m['files'] else 1)" || {
+  echo "Non ho trovato i file /scarica/* nella configurazione nginx."
+  echo "Incolla a Claude l'output di:  grep -n -A6 scarica $WORK/nginx.txt"
+  grep -n -A6 scarica "$WORK/nginx.txt" || true
+  trap - EXIT; exit 1; }
+
+echo "== 3. Scarico la release $TAG da GitHub =="
+curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$TAG" -o "$WORK/release.json"
+python3 - "$WORK" <<'PY'
+import json, re, sys
+work = sys.argv[1]
+assets = json.load(open(f"{work}/release.json"))["assets"]
+names = {a["name"]: a["browser_download_url"] for a in assets}
+want = {  # nome /scarica  ->  regex sul nome dell'asset (in ordine di preferenza)
+ "assistenza-windows": [r"-x86_64\.exe$"],
+ "windows-arm":        [r"-aarch64\.exe$"],
+ "mac-apple-silicon":  [r"-aarch64\.dmg$"],
+ "mac-intel":          [r"-x86_64\.dmg$"],
+ "android":            [r"-universal-signed\.apk$", r"-universal\.apk$"],
+ "linux-deb":          [r"-x86_64\.deb$"],
+ "linux-appimage":     [r"-x86_64\.AppImage$"],
+}
+sel = {}
+for k, pats in want.items():
+    for p in pats:
+        hit = sorted(n for n in names if re.search(p, n) and "sciter" not in n)
+        if hit:
+            sel[k] = names[hit[-1]]; break
+json.dump(sel, open(f"{work}/sel.json", "w"), indent=1)
+for k, v in sel.items(): print(f"  {k:20s} <- {v.rsplit('/',1)[-1]}")
+missing = [k for k in want if k not in sel]
+if missing: print("  (non ancora nella release, restano i file attuali:", ", ".join(missing), ")")
+PY
+
+echo "== 4. Sostituisco i file (backup *.bak-$STAMP) =="
+python3 - "$WORK" "$STAMP" "$PROVA" <<'PY'
+import json, sys, os, shutil, subprocess
+work, stamp, prova = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+m = json.load(open(f"{work}/map.json")); sel = json.load(open(f"{work}/sel.json"))
+for name, url in sel.items():
+    dest = m["files"].get(name)
+    if not dest:
+        print(f"  {name}: nessun percorso in nginx, salto"); continue
+    if prova:
+        print(f"  [PROVA] {dest} <- {url}"); continue
+    tmp = dest + ".new"
+    subprocess.run(["curl", "-fsSL", "-o", tmp, url], check=True)
+    if os.path.getsize(tmp) < 1_000_000:
+        os.remove(tmp); raise SystemExit(f"{name}: file scaricato troppo piccolo, interrompo")
+    if os.path.exists(dest): shutil.copy2(dest, f"{dest}.bak-{stamp}")
+    os.replace(tmp, dest); os.chmod(dest, 0o644)
+    print(f"  OK {name}: {dest} ({os.path.getsize(dest)//1048576} MB)")
+PY
+
+echo "== 5. Aggiorno la landing =="
+LANDING="$(python3 -c "import json; print(json.load(open('$WORK/map.json'))['landing'] or '')")"
+if [ -n "$LANDING" ]; then
+  curl -fsSL "$RAW/landing/index.html" -o "$WORK/index.html"
+  curl -fsSL "$RAW/icon.svg" -o "$WORK/fortlink-icon.svg"
+  if [ "$PROVA" = 1 ]; then echo "  [PROVA] $LANDING"; else
+    cp -p "$LANDING" "$LANDING.bak-$STAMP"
+    install -m 644 "$WORK/index.html" "$LANDING"
+    install -m 644 "$WORK/fortlink-icon.svg" "$(dirname "$LANDING")/fortlink-icon.svg"
+    echo "  OK $LANDING"
+  fi
+else
+  echo "  index.html della landing non trovato: aggiornala a mano"
+fi
+echo "Fatto. Prova: https://fortlink.infoservicelab.it/"
