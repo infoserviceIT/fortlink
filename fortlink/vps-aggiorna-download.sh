@@ -6,7 +6,6 @@
 set -euo pipefail
 
 REPO="infoserviceIT/fortlink"
-TAG="fortlink-release"
 RAW="https://raw.githubusercontent.com/$REPO/master/fortlink"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 PROVA="${PROVA:-0}"
@@ -69,13 +68,17 @@ python3 -c "import json,sys; m=json.load(open('$WORK/map.json')); sys.exit(0 if 
   grep -n -A6 scarica "$WORK/nginx.txt" || true
   trap - EXIT; exit 1; }
 
-echo "== 3. Scarico la release $TAG da GitHub =="
-curl -fsSL "https://api.github.com/repos/$REPO/releases/tags/$TAG" -o "$WORK/release.json"
+echo "== 3. Cerco gli installer nelle release fortlink-* (la piu' recente per ogni file) =="
+curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=30" -o "$WORK/release.json"
 python3 - "$WORK" <<'PY'
 import json, re, sys
 work = sys.argv[1]
-assets = json.load(open(f"{work}/release.json"))["assets"]
-names = {a["name"]: a["browser_download_url"] for a in assets}
+rels = [r for r in json.load(open(f"{work}/release.json")) if r["tag_name"].startswith("fortlink-") and r["tag_name"] != "fortlink-latest"]
+rels.sort(key=lambda r: r["created_at"], reverse=True)
+names = {}
+for r in rels:  # dalla piu' recente: la prima occorrenza vince
+    for a in r["assets"]:
+        names.setdefault(a["name"], a["browser_download_url"])
 want = {  # nome /scarica  ->  regex sul nome dell'asset (in ordine di preferenza)
  "assistenza-windows": [r"-x86_64\.exe$"],
  "windows-arm":        [r"-aarch64\.exe$"],

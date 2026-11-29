@@ -87,6 +87,7 @@ f=flutter/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.pn
 [ -f "$f" ] && convert "$f" -background "#1B3466" -alpha remove -alpha off "$f"
 sed -i "s|^PRODUCT_NAME = RustDesk|PRODUCT_NAME = $APP_NAME|" flutter/macos/Runner/Configs/AppInfo.xcconfig
 sed -i "s|RustDesk.app|$APP_NAME.app|g; s|Contents/MacOS/RustDesk|Contents/MacOS/$APP_NAME|g" .github/workflows/flutter-build.yml
+sed -i "s|Products/Release/RustDesk.app|Products/Release/$APP_NAME.app|g" build.py
 
 echo "== 5. Metadati Windows =="
 RC=flutter/windows/runner/Runner.rc
