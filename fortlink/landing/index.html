@@ -124,6 +124,12 @@
        Relay Server: lascia vuoto</p>
   </div>
 
+  <div class="box">
+    <h2>Verifica del file scaricato</h2>
+    <p class="consiglio">FortLink non ha ancora una firma digitale. Per essere sicuro che il file sia quello originale di Infoservice, confronta la sua impronta SHA-256 con quella qui sotto (Windows: <code>Get-FileHash NOMEFILE</code> in PowerShell; Mac/Linux: <code>shasum -a 256 NOMEFILE</code>). Se non coincide, non aprirlo e chiamaci.</p>
+    <div id="sha256"><!--SHA256--></div>
+  </div>
+
   <p class="piccolo">FortLink è una versione personalizzata di <a href="https://github.com/rustdesk/rustdesk">RustDesk</a>, software open source distribuito con licenza AGPL-3.0. Il codice sorgente di FortLink è disponibile su <a href="https://github.com/infoserviceIT/fortlink">github.com/infoserviceIT/fortlink</a>. Il server è gestito da Infoservice di Federico Copeta, Coldrerio (CH).
   Questa pagina non usa cookie né statistiche.</p>
 </main>

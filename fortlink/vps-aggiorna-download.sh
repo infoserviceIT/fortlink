@@ -127,6 +127,31 @@ if [ -n "$LANDING" ]; then
   curl -fsSL "$RAW/icon.svg" -o "$WORK/fortlink-icon.svg"
   if [ "$PROVA" = 1 ]; then echo "  [PROVA] $LANDING"; else
     cp -p "$LANDING" "$LANDING.bak-$STAMP"
+    # impronte SHA-256 dei file effettivamente pubblicati (sicurezza 5)
+    python3 - "$WORK" "$(dirname "$LANDING")" <<'PY'
+import hashlib, html, json, os, sys
+work, root = sys.argv[1], sys.argv[2]
+m = json.load(open(f"{work}/map.json"))
+nomi = {"assistenza-windows": "Windows", "windows-arm": "Windows ARM", "mac-apple-silicon": "Mac Apple Silicon",
+        "mac-intel": "Mac Intel", "android": "Android", "linux-deb": "Linux .deb", "linux-appimage": "Linux AppImage"}
+righe, testo = [], []
+for k, etichetta in nomi.items():
+    f = m["files"].get(k)
+    if not f or not os.path.isfile(f): continue
+    h = hashlib.sha256()
+    with open(f, "rb") as fh:
+        for b in iter(lambda: fh.read(1 << 20), b""): h.update(b)
+    nome = os.path.basename(f)
+    righe.append(f'<tr><td>{html.escape(etichetta)}</td><td><code>{html.escape(nome)}</code></td><td><code>{h.hexdigest()}</code></td></tr>')
+    testo.append(f"{h.hexdigest()}  {nome}")
+tab = '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th align="left">Sistema</th><th align="left">File</th><th align="left">SHA-256</th></tr>' + "".join(righe) + "</table>"
+p = f"{work}/index.html"
+s = open(p, encoding="utf-8").read().replace("<!--SHA256-->", tab)
+open(p, "w", encoding="utf-8").write(s)
+open(f"{root}/SHA256SUMS.txt", "w").write("\n".join(testo) + "\n")
+os.chmod(f"{root}/SHA256SUMS.txt", 0o644)
+print(f"  SHA-256 calcolati per {len(righe)} file")
+PY
     install -m 644 "$WORK/index.html" "$LANDING"
     install -m 644 "$WORK/fortlink-icon.svg" "$(dirname "$LANDING")/fortlink-icon.svg"
     echo "  OK $LANDING"
