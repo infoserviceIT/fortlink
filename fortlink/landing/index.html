@@ -100,7 +100,8 @@
     <a class="bottone" href="https://apps.apple.com/app/id1581225015">Apri l'App Store</a>
     <ol>
       <li>Installa <em>RustDesk Remote Desktop</em> (Purslane Limited).</li>
-      <li>Accedi al <a href="https://www.infoservicelab.it">portale Infoservice</a> e apri la pagina <strong>FortLink</strong>: inquadra il <strong>QR code</strong> dall'app (Impostazioni &rarr; Server ID/Relay &rarr; icona QR).</li>
+      <li>Premi: <button class="bottone secondario" onclick="copiaConfig()">Copia la configurazione FortLink</button><span id="copiato3" style="display:none;color:#1E7B34;font-weight:bold;">Copiata!</span></li>
+      <li>Nell'app: <strong>Impostazioni &rarr; Server ID/Relay</strong>, premi l'icona <strong>Incolla</strong> e conferma con <strong>OK</strong>. Se sei un cliente Infoservice trovi anche il <strong>QR code</strong> da inquadrare nel portale, alla voce <em>App FortLink</em>.</li>
     </ol>
   </div>
 
@@ -114,10 +115,28 @@
     </ol>
   </div>
 
+  <div class="box">
+    <h2>Configurazione manuale</h2>
+    <p class="consiglio">Per l'app RustDesk ufficiale (iPhone/iPad) o se l'importazione non funziona, in <strong>Impostazioni &rarr; Rete &rarr; Server ID/Relay</strong> scrivi:</p>
+    <p>ID Server: <code>fortlink.infoservicelab.it</code><br>
+       API Server: <code>https://fortlink.infoservicelab.it</code><br>
+       Key: <code>VKrZNULB0xERO79HUApQDY6SYz4AoRuOGGF2F0a4+eQ=</code><br>
+       Relay Server: lascia vuoto</p>
+  </div>
+
   <p class="piccolo">FortLink è una versione personalizzata di <a href="https://github.com/rustdesk/rustdesk">RustDesk</a>, software open source distribuito con licenza AGPL-3.0. Il codice sorgente di FortLink è disponibile su <a href="https://github.com/infoserviceIT/fortlink">github.com/infoserviceIT/fortlink</a>. Il server è gestito da Infoservice di Federico Copeta, Coldrerio (CH).
   Questa pagina non usa cookie né statistiche.</p>
 </main>
 <script>
+  // stringa di configurazione (server, chiave, API) da importare nel client
+  var CONFIG = "==QfiQXauIWYsV2YpZnclN3bm5WausmbpxGdy9mZv8iOzBHd0hmI6ISawFmIsISPRV2K0EGMGJjRHd0T1J1bBRjeZNlNZRUUwFUVIlzNPJVR4BjQMVlTaJ3SWJiOikXZrJCLiQXauIWYsV2YpZnclN3bm5WausmbpxGdy9mZiojI0N3boJye";
+
+  function copiaConfig() {
+    function fatto() { ["copiato", "copiato2", "copiato3"].forEach(function (id) { var e = document.getElementById(id); if (e) e.style.display = "inline"; }); }
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(CONFIG).then(fatto, vecchio); } else { vecchio(); }
+    function vecchio() { var t = document.createElement("textarea"); t.value = CONFIG; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); fatto(); } catch (e) { prompt("Copia questo testo:", CONFIG); } document.body.removeChild(t); }
+  }
+
   function mostra(s) {
     document.querySelectorAll(".sezione").forEach(function (e) { e.classList.toggle("attiva", e.id === "s-" + s); });
     document.querySelectorAll(".sistemi button").forEach(function (b) { b.classList.toggle("attivo", b.dataset.s === s); });
