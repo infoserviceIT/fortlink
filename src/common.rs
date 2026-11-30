@@ -2621,6 +2621,32 @@ pub fn fortlink_ws_auto_switch(fails: i64) -> bool {
     true
 }
 
+// FortLink: Wake-on-LAN su comando del server API (30/11/2026).
+// La risposta all'heartbeat puo' contenere "fortlink_wol": [MAC...]; questo PC fa da ponte e
+// invia il magic packet nella sua rete locale. Arriva solo dal server API configurato (forzato).
+#[cfg(not(target_os = "ios"))]
+pub fn fortlink_wol(macs: &serde_json::Value) {
+    let Some(list) = macs.as_array() else {
+        return;
+    };
+    let interfaces = default_net::get_interfaces();
+    for mac in list.iter().filter_map(|m| m.as_str()).take(16) {
+        let Ok(mac_addr) = mac.parse::<wol::MacAddr>() else {
+            log::warn!("FortLink WoL: MAC non valido {mac}");
+            continue;
+        };
+        log::info!("FortLink WoL: accensione richiesta per {mac}");
+        for interface in &interfaces {
+            for ipv4 in &interface.ipv4 {
+                if ipv4.addr.is_loopback() {
+                    continue;
+                }
+                allow_err!(wol::send_wol(mac_addr, None, Some(std::net::IpAddr::V4(ipv4.addr))));
+            }
+        }
+    }
+}
+
 // FortLink: configurazione integrata (server, chiave, API, nome app).
 // Applicata a ogni avvio prima di qualsiasi custom client.
 pub fn apply_fortlink_builtin() {

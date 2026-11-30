@@ -254,6 +254,10 @@ async fn start_hbbs_sync_async() {
                                     SENDER.lock().unwrap().send(conns).ok();
                                 }
                         }
+                        if let Some(macs) = rsp.remove("fortlink_wol") {
+                            #[cfg(not(target_os = "ios"))]
+                            crate::common::fortlink_wol(&macs);
+                        }
                         if let Some(strategy) = rsp.remove("strategy") {
                             if let Ok(strategy) = serde_json::from_value::<StrategyOptions>(strategy) {
                                 #[cfg(all(target_os = "linux", feature = "drm"))]
