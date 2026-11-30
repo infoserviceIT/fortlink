@@ -45,9 +45,20 @@ jobs:
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p artifacts
-          for f in x86_64.exe aarch64.exe aarch64.dmg x86_64.dmg; do
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "rustdesk-$VERSION-$f" -D artifacts
+          # FortLink: un installer mancante (es. Mac Apple Silicon senza runner GitHub) non blocca
+          # la firma degli altri; quella piattaforma riceve l'aggiornamento con una build successiva.
+          ARGS=""; VARGS=""
+          for spec in "windows x86_64 exe" "windows aarch64 exe" "macos aarch64 dmg" "macos x86_64 dmg"; do
+            set -- $spec
+            f="rustdesk-$VERSION-$2.$3"
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$f" -D artifacts; then
+              ARGS="$ARGS --artifact $1 $2 $3 ./artifacts/$f"; VARGS="$VARGS --artifact ./artifacts/$f"
+            else
+              echo "::warning::$f non presente in $TAG: escluso dalla firma"
+            fi
           done
+          [ -f "artifacts/rustdesk-$VERSION-x86_64.exe" ] || { echo "manca l'installer Windows x86_64"; exit 1; }
+          echo "ARGS=$ARGS" >> "$GITHUB_ENV"; echo "VARGS=$VARGS" >> "$GITHUB_ENV"
           ls -l artifacts
       - name: Controlla che il seme corrisponda alla chiave nel client
         env:
@@ -60,10 +71,7 @@ jobs:
         run: |
           export RUSTDESK_UPDATE_ED25519_SEED=$(printf '%s' "$RUSTDESK_UPDATE_ED25519_SEED" | tr -d ' \r\n\t')
           python res/update/generate_update_metadata.py sign \
-            --artifact windows x86_64 exe "./artifacts/rustdesk-$VERSION-x86_64.exe" \
-            --artifact windows aarch64 exe "./artifacts/rustdesk-$VERSION-aarch64.exe" \
-            --artifact macos aarch64 dmg "./artifacts/rustdesk-$VERSION-aarch64.dmg" \
-            --artifact macos x86_64 dmg "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            $ARGS \
             --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk \
             --release-base-url "$BASE" --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --metadata-out ./rustdesk-update.json --signature-out ./rustdesk-update.json.sig
@@ -73,8 +81,7 @@ jobs:
         run: |
           python res/update/generate_update_metadata.py verify \
             --metadata ./rustdesk-update.json --signature ./rustdesk-update.json.sig \
-            --artifact "./artifacts/rustdesk-$VERSION-x86_64.exe" --artifact "./artifacts/rustdesk-$VERSION-aarch64.exe" \
-            --artifact "./artifacts/rustdesk-$VERSION-aarch64.dmg" --artifact "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            $VARGS \
             --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk --release-base-url "$BASE"
       - name: Pubblica i metadati firmati nella release
         run: gh release upload "$TAG" rustdesk-update.json rustdesk-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber
