@@ -1,0 +1,616 @@
+diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
+index dff45eb..bd30b57 100644
+--- a/src/rendezvous_server.rs
++++ b/src/rendezvous_server.rs
+@@ -31,7 +31,7 @@ use hbb_common::{
+     AddrMangle, ResultType,
+ };
+ use ipnetwork::Ipv4Network;
+-use sodiumoxide::crypto::sign;
++use sodiumoxide::crypto::{box_, secretbox, sign};
+ use std::{
+     collections::HashMap,
+     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+@@ -40,6 +40,58 @@ use std::{
+     time::Instant,
+ };
+ 
++
++// FortLink: connection loop shared by TCP and WebSocket listeners.
++// Keeps TCP/WS-registered peers online (heartbeat) and delivers messages
++// queued for them (PunchHole, FetchLocalAddr, RequestRelay...).
++macro_rules! fortlink_conn_loop {
++    ($self:ident, $b:ident, $sink:ident, $addr:ident, $key:ident, $ws:ident, $reg_id:ident, $rx:ident, $tx:ident, |$m:ident| $conv:expr) => {{
++        let mut hb = interval(Duration::from_millis(TCP_REG_HEARTBEAT_MS));
++        hb.tick().await;
++        let mut last_recv = Instant::now();
++        loop {
++            tokio::select! {
++                res = timeout(30_000, $b.next()) => {
++                    let $m = match res {
++                        Ok(Some(Ok(m))) => m,
++                        _ => break,
++                    };
++                    last_recv = Instant::now();
++                    let data: Option<Vec<u8>> = $conv;
++                    if let Some(bytes) = data {
++                        let was_registered = $reg_id.is_some();
++                        if !$self.handle_tcp(&bytes, &mut $sink, $addr, $key, $ws, &mut $reg_id).await {
++                            break;
++                        }
++                        if !was_registered && $reg_id.is_some() {
++                            $self.tcp_peers.lock().await.insert(try_into_v4($addr), $tx.clone());
++                        }
++                    }
++                }
++                Some(out) = $rx.recv() => {
++                    Self::send_bytes_to_sink(&mut $sink, out).await;
++                }
++                _ = hb.tick() => {
++                    if let Some(id) = $reg_id.as_ref() {
++                        if last_recv.elapsed().as_millis() > TCP_REG_IDLE_MS {
++                            break;
++                        }
++                        if let Some(peer) = $self.pm.get_in_memory(id).await {
++                            let mut w = peer.write().await;
++                            if w.socket_addr == try_into_v4($addr) {
++                                w.last_reg_time = Instant::now();
++                            }
++                        }
++                        Self::send_bytes_to_sink(&mut $sink, Bytes::new()).await;
++                    } else if last_recv.elapsed().as_millis() > 30_000 {
++                        break;
++                    }
++                }
++            }
++        }
++    }};
++}
++
+ #[derive(Clone, Debug)]
+ enum Data {
+     Msg(Box<RendezvousMessage>, SocketAddr),
+@@ -48,12 +100,49 @@ enum Data {
+ }
+ 
+ const REG_TIMEOUT: i64 = 30_000;
++// FortLink: heartbeat on TCP/WS registrations (client echoes empty frames)
++const TCP_REG_HEARTBEAT_MS: u64 = 15_000;
++const TCP_REG_IDLE_MS: u128 = 50_000;
+ type TcpStreamSink = SplitSink<Framed<TcpStream, BytesCodec>, Bytes>;
+ type WsSink = SplitSink<tokio_tungstenite::WebSocketStream<TcpStream>, tungstenite::Message>;
+ enum Sink {
+-    TcpStream(TcpStreamSink),
++    // FortLink: second field = encryption state after the TCP key exchange
++    TcpStream(TcpStreamSink, Option<KxCipher>),
+     Ws(WsSink),
+ }
++
++// FortLink: secretbox state of a TCP connection after the key exchange
++// (scheme version 0 of the RustDesk client: one key, a counter per direction,
++// nonce = counter in little endian; frames of 0-1 bytes travel in the clear).
++struct KxCipher {
++    key: secretbox::Key,
++    seq: u64,
++}
++
++impl KxCipher {
++    fn enc(&mut self, data: &[u8]) -> Vec<u8> {
++        self.seq += 1;
++        secretbox::seal(data, &kx_nonce(self.seq), &self.key)
++    }
++    fn dec(&mut self, data: &[u8]) -> Option<Vec<u8>> {
++        if data.len() <= 1 {
++            return Some(data.to_vec());
++        }
++        self.seq += 1;
++        secretbox::open(data, &kx_nonce(self.seq), &self.key).ok()
++    }
++}
++
++fn kx_nonce(seq: u64) -> secretbox::Nonce {
++    let mut n = [0u8; secretbox::NONCEBYTES];
++    n[..8].copy_from_slice(&seq.to_le_bytes());
++    secretbox::Nonce(n)
++}
++
++// FortLink: how long a TCP client may stay silent before the server offers
++// the key exchange (clients that call secure_tcp wait for it; the others
++// speak first and are left as they are).
++const KX_WAIT_MS: u64 = 1_000;
+ type Sender = mpsc::UnboundedSender<Data>;
+ type Receiver = mpsc::UnboundedReceiver<Data>;
+ static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
+@@ -82,6 +171,9 @@ struct Inner {
+ #[derive(Clone)]
+ pub struct RendezvousServer {
+     tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
++    // FortLink: peers registered over TCP/WebSocket (UDP blocked by firewalls).
++    // Messages for them are written on their persistent connection.
++    tcp_peers: Arc<Mutex<HashMap<SocketAddr, mpsc::UnboundedSender<Bytes>>>>,
+     pm: PeerMap,
+     tx: Sender,
+     relay_servers: Arc<RelayServers>,
+@@ -129,6 +221,7 @@ impl RendezvousServer {
+         };
+         let mut rs = Self {
+             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
++            tcp_peers: Arc::new(Mutex::new(HashMap::new())),
+             pm,
+             tx: tx.clone(),
+             relay_servers: Default::default(),
+@@ -251,7 +344,19 @@ impl RendezvousServer {
+                 }
+                 Some(data) = rx.recv() => {
+                     match data {
+-                        Data::Msg(msg, addr) => { allow_err!(socket.send(msg.as_ref(), addr).await); }
++                        Data::Msg(msg, addr) => {
++                            let key = try_into_v4(addr);
++                            let tcp_tx = self.tcp_peers.lock().await.get(&key).cloned();
++                            if let Some(tcp_tx) = tcp_tx {
++                                if let Ok(bytes) = msg.write_to_bytes() {
++                                    if tcp_tx.send(Bytes::from(bytes)).is_err() {
++                                        self.tcp_peers.lock().await.remove(&key);
++                                    }
++                                }
++                            } else {
++                                allow_err!(socket.send(msg.as_ref(), addr).await);
++                            }
++                        }
+                         Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
+                         Data::RelayServers(rs) => { self.relay_servers = Arc::new(rs); }
+                     }
+@@ -340,89 +445,9 @@ impl RendezvousServer {
+                     }
+                 }
+                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
+-                    if rk.uuid.is_empty() || rk.pk.is_empty() {
+-                        return Ok(());
+-                    }
+-                    let id = rk.id;
+-                    let ip = addr.ip().to_string();
+-                    if id.len() < 6 {
+-                        return send_rk_res(socket, addr, UUID_MISMATCH).await;
+-                    } else if !self.check_ip_blocker(&ip, &id).await {
+-                        return send_rk_res(socket, addr, TOO_FREQUENT).await;
+-                    }
+-                    let peer = self.pm.get_or(&id).await;
+-                    let (changed, ip_changed) = {
+-                        let peer = peer.read().await;
+-                        if peer.uuid.is_empty() {
+-                            (true, false)
+-                        } else {
+-                            if peer.uuid == rk.uuid {
+-                                if peer.info.ip != ip && peer.pk != rk.pk {
+-                                    log::warn!(
+-                                        "Peer {} ip/pk mismatch: {}/{:?} vs {}/{:?}",
+-                                        id,
+-                                        ip,
+-                                        rk.pk,
+-                                        peer.info.ip,
+-                                        peer.pk,
+-                                    );
+-                                    drop(peer);
+-                                    return send_rk_res(socket, addr, UUID_MISMATCH).await;
+-                                }
+-                            } else {
+-                                log::warn!(
+-                                    "Peer {} uuid mismatch: {:?} vs {:?}",
+-                                    id,
+-                                    rk.uuid,
+-                                    peer.uuid
+-                                );
+-                                drop(peer);
+-                                return send_rk_res(socket, addr, UUID_MISMATCH).await;
+-                            }
+-                            let ip_changed = peer.info.ip != ip;
+-                            (
+-                                peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
+-                                ip_changed,
+-                            )
+-                        }
+-                    };
+-                    let mut req_pk = peer.read().await.reg_pk;
+-                    if req_pk.1.elapsed().as_secs() > 6 {
+-                        req_pk.0 = 0;
+-                    } else if req_pk.0 > 2 {
+-                        return send_rk_res(socket, addr, TOO_FREQUENT).await;
+-                    }
+-                    req_pk.0 += 1;
+-                    req_pk.1 = Instant::now();
+-                    peer.write().await.reg_pk = req_pk;
+-                    if ip_changed {
+-                        let mut lock = IP_CHANGES.lock().await;
+-                        if let Some((tm, ips)) = lock.get_mut(&id) {
+-                            if tm.elapsed().as_secs() > IP_CHANGE_DUR {
+-                                *tm = Instant::now();
+-                                ips.clear();
+-                                ips.insert(ip.clone(), 1);
+-                            } else if let Some(v) = ips.get_mut(&ip) {
+-                                *v += 1;
+-                            } else {
+-                                ips.insert(ip.clone(), 1);
+-                            }
+-                        } else {
+-                            lock.insert(
+-                                id.clone(),
+-                                (Instant::now(), HashMap::from([(ip.clone(), 1)])),
+-                            );
+-                        }
++                    if let Some(res) = self.register_pk(rk, addr).await {
++                        return send_rk_res(socket, addr, res).await;
+                     }
+-                    if changed {
+-                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
+-                    }
+-                    let mut msg_out = RendezvousMessage::new();
+-                    msg_out.set_register_pk_response(RegisterPkResponse {
+-                        result: register_pk_response::Result::OK.into(),
+-                        ..Default::default()
+-                    });
+-                    socket.send(&msg_out, addr).await?
+                 }
+                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
+                     // UDP PunchHoleRequest is intentionally unsupported.
+@@ -471,6 +496,94 @@ impl RendezvousServer {
+         Ok(())
+     }
+ 
++
++    /// Validates and stores a RegisterPk. Shared by UDP and (FortLink) TCP/WS.
++    /// None = malformed request, no answer.
++    async fn register_pk(
++        &mut self,
++        rk: RegisterPk,
++        addr: SocketAddr,
++    ) -> Option<register_pk_response::Result> {
++        if rk.uuid.is_empty() || rk.pk.is_empty() {
++            return None;
++        }
++        let id = rk.id;
++        let ip = addr.ip().to_string();
++        if id.len() < 6 {
++            return Some(UUID_MISMATCH);
++        } else if !self.check_ip_blocker(&ip, &id).await {
++            return Some(TOO_FREQUENT);
++        }
++        let peer = self.pm.get_or(&id).await;
++        let (changed, ip_changed) = {
++            let peer = peer.read().await;
++            if peer.uuid.is_empty() {
++                (true, false)
++            } else {
++                if peer.uuid == rk.uuid {
++                    if peer.info.ip != ip && peer.pk != rk.pk {
++                        log::warn!(
++                            "Peer {} ip/pk mismatch: {}/{:?} vs {}/{:?}",
++                            id,
++                            ip,
++                            rk.pk,
++                            peer.info.ip,
++                            peer.pk,
++                        );
++                        drop(peer);
++                        return Some(UUID_MISMATCH);
++                    }
++                } else {
++                    log::warn!(
++                        "Peer {} uuid mismatch: {:?} vs {:?}",
++                        id,
++                        rk.uuid,
++                        peer.uuid
++                    );
++                    drop(peer);
++                    return Some(UUID_MISMATCH);
++                }
++                let ip_changed = peer.info.ip != ip;
++                (
++                    peer.uuid != rk.uuid || peer.pk != rk.pk || ip_changed,
++                    ip_changed,
++                )
++            }
++        };
++        let mut req_pk = peer.read().await.reg_pk;
++        if req_pk.1.elapsed().as_secs() > 6 {
++            req_pk.0 = 0;
++        } else if req_pk.0 > 2 {
++            return Some(TOO_FREQUENT);
++        }
++        req_pk.0 += 1;
++        req_pk.1 = Instant::now();
++        peer.write().await.reg_pk = req_pk;
++        if ip_changed {
++            let mut lock = IP_CHANGES.lock().await;
++            if let Some((tm, ips)) = lock.get_mut(&id) {
++                if tm.elapsed().as_secs() > IP_CHANGE_DUR {
++                    *tm = Instant::now();
++                    ips.clear();
++                    ips.insert(ip.clone(), 1);
++                } else if let Some(v) = ips.get_mut(&ip) {
++                    *v += 1;
++                } else {
++                    ips.insert(ip.clone(), 1);
++                }
++            } else {
++                lock.insert(
++                    id.clone(),
++                    (Instant::now(), HashMap::from([(ip.clone(), 1)])),
++                );
++            }
++        }
++        if changed {
++            self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
++        }
++        Some(register_pk_response::Result::OK)
++    }
++
+     #[inline]
+     async fn handle_tcp(
+         &mut self,
+@@ -479,21 +592,30 @@ impl RendezvousServer {
+         addr: SocketAddr,
+         key: &str,
+         ws: bool,
++        reg_id: &mut Option<String>,
+     ) -> bool {
++        if bytes.is_empty() {
++            // FortLink: heartbeat echo of a TCP/WS-registered peer
++            return reg_id.is_some();
++        }
+         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(bytes) {
+             match msg_in.union {
+                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
+                     // there maybe several attempt, so sink can be none
+-                    if let Some(sink) = sink.take() {
+-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
++                    if reg_id.is_none() {
++                        if let Some(sink) = sink.take() {
++                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
++                        }
+                     }
+                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
+                     return true;
+                 }
+                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+                     // there maybe several attempt, so sink can be none
+-                    if let Some(sink) = sink.take() {
+-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
++                    if reg_id.is_none() {
++                        if let Some(sink) = sink.take() {
++                            self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
++                        }
+                     }
+                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+                         let mut msg_out = RendezvousMessage::new();
+@@ -545,14 +667,32 @@ impl RendezvousServer {
+                     msg_out.set_test_nat_response(res);
+                     Self::send_to_sink(sink, msg_out).await;
+                 }
+-                Some(rendezvous_message::Union::RegisterPk(_)) => {
+-                    let res = register_pk_response::Result::NOT_SUPPORT;
++                Some(rendezvous_message::Union::RegisterPk(rk)) => {
++                    // FortLink: registration over TCP/WS (upstream OSS answers NOT_SUPPORT)
++                    let id = rk.id.clone();
++                    let addr = try_into_v4(addr);
++                    let Some(res) = self.register_pk(rk, addr).await else {
++                        return false;
++                    };
++                    if res == register_pk_response::Result::OK {
++                        if let Some(peer) = self.pm.get_in_memory(&id).await {
++                            let mut w = peer.write().await;
++                            w.socket_addr = addr;
++                            w.last_reg_time = Instant::now();
++                        }
++                        if reg_id.as_deref() != Some(id.as_str()) {
++                            log::info!("TCP/WS registration of {} from {:?}, ws: {}", id, addr, ws);
++                        }
++                        *reg_id = Some(id);
++                    }
+                     let mut msg_out = RendezvousMessage::new();
+                     msg_out.set_register_pk_response(RegisterPkResponse {
+                         result: res.into(),
++                        keep_alive: (TCP_REG_HEARTBEAT_MS / 1000 * 4) as i32,
+                         ..Default::default()
+                     });
+                     Self::send_to_sink(sink, msg_out).await;
++                    return true;
+                 }
+                 _ => {}
+             }
+@@ -818,12 +958,34 @@ impl RendezvousServer {
+         });
+     }
+ 
++    #[inline]
++    async fn send_bytes_to_sink(sink: &mut Option<Sink>, bytes: Bytes) {
++        if let Some(sink) = sink.as_mut() {
++            match sink {
++                Sink::TcpStream(s, kx) => {
++                    let bytes = match kx.as_mut() {
++                        Some(c) if bytes.len() > 1 => Bytes::from(c.enc(&bytes)),
++                        _ => bytes,
++                    };
++                    allow_err!(s.send(bytes).await);
++                }
++                Sink::Ws(ws) => {
++                    allow_err!(ws.send(tungstenite::Message::Binary(bytes.to_vec())).await);
++                }
++            }
++        }
++    }
++
+     #[inline]
+     async fn send_to_sink(sink: &mut Option<Sink>, msg: RendezvousMessage) {
+         if let Some(sink) = sink.as_mut() {
+             if let Ok(bytes) = msg.write_to_bytes() {
+                 match sink {
+-                    Sink::TcpStream(s) => {
++                    Sink::TcpStream(s, kx) => {
++                        let bytes = match kx.as_mut() {
++                            Some(c) if bytes.len() > 1 => c.enc(&bytes),
++                            _ => bytes,
++                        };
+                         allow_err!(s.send(Bytes::from(bytes)).await);
+                     }
+                     Sink::Ws(ws) => {
+@@ -1149,6 +1311,8 @@ impl RendezvousServer {
+         ws: bool,
+     ) -> ResultType<()> {
+         let mut sink;
++        let mut reg_id: Option<String> = None;
++        let (tcp_tx, mut tcp_rx) = mpsc::unbounded_channel::<Bytes>();
+         if ws {
+             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+             let callback = |req: &Request, response: Response| {
+@@ -1158,10 +1322,14 @@ impl RendezvousServer {
+                     .or_else(|| headers.get("X-Forwarded-For"))
+                     .and_then(|header_value| header_value.to_str().ok());
+                 if let Some(ip) = real_ip {
++                    // FortLink: keep the proxy-side source port so that every WS
++                    // connection has a unique key (several PCs behind one NAT)
++                    let ip = ip.split(',').next().unwrap_or(ip).trim();
++                    let port = addr.port();
+                     if ip.contains('.') {
+-                        addr = format!("{ip}:0").parse().unwrap_or(addr);
++                        addr = format!("{ip}:{port}").parse().unwrap_or(addr);
+                     } else {
+-                        addr = format!("[{ip}]:0").parse().unwrap_or(addr);
++                        addr = format!("[{ip}]:{port}").parse().unwrap_or(addr);
+                     }
+                 }
+                 Ok(response)
+@@ -1169,24 +1337,123 @@ impl RendezvousServer {
+             let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+             let (a, mut b) = ws_stream.split();
+             sink = Some(Sink::Ws(a));
+-            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
+-                if let tungstenite::Message::Binary(bytes) = msg {
+-                    if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+-                        break;
++            fortlink_conn_loop!(self, b, sink, addr, key, ws, reg_id, tcp_rx, tcp_tx, |msg| {
++                match msg {
++                    tungstenite::Message::Binary(bytes) => Some(bytes.to_vec()),
++                    _ => None,
++                }
++            });
++        } else {
++            let (mut a, mut b) = Framed::new(stream, BytesCodec::new()).split();
++            // FortLink: key exchange for clients that wait for it (logged-in
++            // controllers, TCP registration); others speak first.
++            let mut first: Option<Vec<u8>> = None;
++            let mut send_kx: Option<KxCipher> = None;
++            let mut recv_kx: Option<KxCipher> = None;
++            match timeout(KX_WAIT_MS, b.next()).await {
++                Ok(Some(Ok(bytes))) => first = Some(bytes.to_vec()),
++                Ok(_) => return Ok(()),
++                Err(_) => {
++                    if let Some(sk) = self.inner.sk.clone() {
++                        let (our_pk, our_sk) = loop {
++                            // version 0: the high bit of the signed key must be clear
++                            let kp = box_::gen_keypair();
++                            if kp.0 .0[31] & 0x80 == 0 {
++                                break kp;
++                            }
++                        };
++                        let mut msg_out = RendezvousMessage::new();
++                        msg_out.set_key_exchange(KeyExchange {
++                            keys: vec![sign::sign(&our_pk.0, &sk).into()],
++                            ..Default::default()
++                        });
++                        a.send(Bytes::from(msg_out.write_to_bytes()?)).await?;
++                        match timeout(30_000, b.next()).await {
++                            Ok(Some(Ok(bytes))) => {
++                                let ex = RendezvousMessage::parse_from_bytes(&bytes)
++                                    .ok()
++                                    .and_then(|m| match m.union {
++                                        Some(rendezvous_message::Union::KeyExchange(ex)) => Some(ex),
++                                        _ => None,
++                                    });
++                                if let Some(ex) = ex {
++                                    if ex.keys.len() != 2 || ex.keys[0].len() != box_::PUBLICKEYBYTES {
++                                        log::warn!("Invalid key exchange from {:?}", addr);
++                                        return Ok(());
++                                    }
++                                    let mut their_pk = [0u8; box_::PUBLICKEYBYTES];
++                                    their_pk.copy_from_slice(&ex.keys[0]);
++                                    let nonce = box_::Nonce([0u8; box_::NONCEBYTES]);
++                                    let Ok(k) = box_::open(&ex.keys[1], &nonce, &box_::PublicKey(their_pk), &our_sk) else {
++                                        log::warn!("Key exchange decryption failed from {:?}", addr);
++                                        return Ok(());
++                                    };
++                                    let Some(k) = secretbox::Key::from_slice(&k) else {
++                                        log::warn!("Key exchange with a bad key from {:?}", addr);
++                                        return Ok(());
++                                    };
++                                    log::debug!("Connection secured with {:?}", addr);
++                                    send_kx = Some(KxCipher { key: k.clone(), seq: 0 });
++                                    recv_kx = Some(KxCipher { key: k, seq: 0 });
++                                } else {
++                                    first = Some(bytes.to_vec());
++                                }
++                            }
++                            _ => return Ok(()),
++                        }
+                     }
+                 }
+             }
+-        } else {
+-            let (a, mut b) = Framed::new(stream, BytesCodec::new()).split();
+-            sink = Some(Sink::TcpStream(a));
+-            while let Ok(Some(Ok(bytes))) = timeout(30_000, b.next()).await {
+-                if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+-                    break;
++            sink = Some(Sink::TcpStream(a, send_kx));
++            let mut skip_loop = false;
++            if let Some(bytes) = first {
++                let bytes = match recv_kx.as_mut() {
++                    Some(c) => c.dec(&bytes),
++                    None => Some(bytes),
++                };
++                if let Some(bytes) = bytes {
++                    let was_registered = reg_id.is_some();
++                    if !self.handle_tcp(&bytes, &mut sink, addr, key, ws, &mut reg_id).await {
++                        skip_loop = true;
++                    }
++                    if !was_registered && reg_id.is_some() {
++                        self.tcp_peers.lock().await.insert(try_into_v4(addr), tcp_tx.clone());
++                    }
+                 }
+             }
++            if !skip_loop {
++                fortlink_conn_loop!(self, b, sink, addr, key, ws, reg_id, tcp_rx, tcp_tx, |bytes| {
++                    match recv_kx.as_mut() {
++                        Some(c) => {
++                            let r = c.dec(&bytes);
++                            if r.is_none() {
++                                log::warn!("Decryption error from {:?}", addr);
++                            }
++                            r
++                        }
++                        None => Some(bytes.to_vec()),
++                    }
++                });
++            }
+         }
++        let addr_key = try_into_v4(addr);
+         if sink.is_none() {
+-            self.tcp_punch.lock().await.remove(&try_into_v4(addr));
++            self.tcp_punch.lock().await.remove(&addr_key);
++        }
++        if let Some(id) = reg_id {
++            self.tcp_peers.lock().await.remove(&addr_key);
++            if let Some(peer) = self.pm.get_in_memory(&id).await {
++                let mut w = peer.write().await;
++                if w.socket_addr == addr_key {
++                    // offline at once instead of after REG_TIMEOUT
++                    if let Some(t) = Instant::now()
++                        .checked_sub(Duration::from_millis(REG_TIMEOUT as u64 + 1_000))
++                    {
++                        w.last_reg_time = t;
++                    }
++                }
++            }
++            log::info!("TCP/WS registration of {} closed ({:?})", id, addr_key);
+         }
+         log::debug!("Tcp connection from {:?} closed", addr);
+         Ok(())
