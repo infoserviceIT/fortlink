@@ -1,0 +1,80 @@
+name: FortLink firma aggiornamento
+
+on:
+  push:
+    branches: [master]
+    paths: [fortlink/firma-trigger.txt]
+
+permissions:
+  contents: write
+
+jobs:
+  firma-aggiornamento:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      BASE: https://github.com/infoserviceIT/fortlink/releases/download
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Leggi la release da firmare
+        run: |
+          set -euo pipefail
+          TAG=$(tr -d ' \r\n' < fortlink/firma-trigger.txt)
+          [[ "$TAG" =~ ^fortlink-b([0-9]+)$ ]] || { echo "tag non valido: $TAG"; exit 1; }
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "BUILD=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          echo "Firmo $TAG"
+      - name: Diagnostica Secret (solo lunghezza)
+        env:
+          S: ${{ secrets.FORTLINK_UPDATE_ED25519_SEED }}
+        run: |
+          echo "lunghezza Secret: ${#S}"
+          T=$(printf '%s' "$S" | tr -d ' \r\n\t'); echo "lunghezza senza spazi/a capo: ${#T}"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Dipendenze firma
+        run: 'python -m pip install --only-binary=:all: --require-hashes -r res/update/update_metadata_requirements.txt'
+      - name: Scarica gli installer della release
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p artifacts
+          for f in x86_64.exe aarch64.exe aarch64.dmg x86_64.dmg; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "rustdesk-$VERSION-$f" -D artifacts
+          done
+          ls -l artifacts
+      - name: Controlla che il seme corrisponda alla chiave nel client
+        env:
+          RUSTDESK_UPDATE_ED25519_SEED: ${{ secrets.FORTLINK_UPDATE_ED25519_SEED }}
+          RUSTDESK_UPDATE_ED25519_PUBLIC_KEY: "vF0lZkOwKoySkHoP4HWACnBh3BnSYZScZzrzQMBUdxk="
+        run: RUSTDESK_UPDATE_ED25519_SEED=$(printf '%s' "$RUSTDESK_UPDATE_ED25519_SEED" | tr -d ' \r\n\t') python res/update/generate_update_metadata.py check-key --rust-source src/update_metadata.rs
+      - name: Firma i metadati
+        env:
+          RUSTDESK_UPDATE_ED25519_SEED: ${{ secrets.FORTLINK_UPDATE_ED25519_SEED }}
+        run: |
+          export RUSTDESK_UPDATE_ED25519_SEED=$(printf '%s' "$RUSTDESK_UPDATE_ED25519_SEED" | tr -d ' \r\n\t')
+          python res/update/generate_update_metadata.py sign \
+            --artifact windows x86_64 exe "./artifacts/rustdesk-$VERSION-x86_64.exe" \
+            --artifact windows aarch64 exe "./artifacts/rustdesk-$VERSION-aarch64.exe" \
+            --artifact macos aarch64 dmg "./artifacts/rustdesk-$VERSION-aarch64.dmg" \
+            --artifact macos x86_64 dmg "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk \
+            --release-base-url "$BASE" --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --metadata-out ./rustdesk-update.json --signature-out ./rustdesk-update.json.sig
+      - name: Verifica la firma
+        env:
+          RUSTDESK_UPDATE_ED25519_PUBLIC_KEY: "vF0lZkOwKoySkHoP4HWACnBh3BnSYZScZzrzQMBUdxk="
+        run: |
+          python res/update/generate_update_metadata.py verify \
+            --metadata ./rustdesk-update.json --signature ./rustdesk-update.json.sig \
+            --artifact "./artifacts/rustdesk-$VERSION-x86_64.exe" --artifact "./artifacts/rustdesk-$VERSION-aarch64.exe" \
+            --artifact "./artifacts/rustdesk-$VERSION-aarch64.dmg" --artifact "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk --release-base-url "$BASE"
+      - name: Pubblica i metadati firmati nella release
+        run: gh release upload "$TAG" rustdesk-update.json rustdesk-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber
