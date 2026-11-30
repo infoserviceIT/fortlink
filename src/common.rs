@@ -2595,6 +2595,32 @@ pub fn fortlink_check_update() -> ResultType<()> {
     Ok(())
 }
 
+// FortLink: passaggio automatico al WebSocket (30/11/2026).
+// Se il server non ha mai risposto alla registrazione UDP (firewall che bloccano l'UDP o
+// riconoscono RustDesk), il client attiva il WebSocket su 443 e riparte. Il flag
+// "fortlink-ws-auto" ricorda che l'ha fatto lui: a ogni avvio del servizio si riprova l'UDP,
+// cosi' su una rete normale si torna alla connessione diretta (P2P).
+const FORTLINK_WS_AUTO: &str = "fortlink-ws-auto";
+const FORTLINK_WS_AUTO_FAILS: i64 = 4;
+
+pub fn fortlink_ws_auto_reset() {
+    if config::Config::get_option(FORTLINK_WS_AUTO) == "Y" {
+        config::Config::set_option("allow-websocket".to_owned(), "".to_owned());
+        config::Config::set_option(FORTLINK_WS_AUTO.to_owned(), "".to_owned());
+        log::info!("FortLink: WebSocket automatico azzerato, riprovo l'UDP");
+    }
+}
+
+pub fn fortlink_ws_auto_switch(fails: i64) -> bool {
+    if fails < FORTLINK_WS_AUTO_FAILS || config::use_ws() || crate::is_udp_disabled() {
+        return false;
+    }
+    config::Config::set_option("allow-websocket".to_owned(), "Y".to_owned());
+    config::Config::set_option(FORTLINK_WS_AUTO.to_owned(), "Y".to_owned());
+    log::warn!("FortLink: nessuna risposta UDP dopo {} tentativi, passo al WebSocket", fails);
+    true
+}
+
 // FortLink: configurazione integrata (server, chiave, API, nome app).
 // Applicata a ogni avvio prima di qualsiasi custom client.
 pub fn apply_fortlink_builtin() {

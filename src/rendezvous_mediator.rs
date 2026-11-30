@@ -312,6 +312,7 @@ impl RendezvousMediator {
     }
 
     pub async fn start_all() {
+        crate::common::fortlink_ws_auto_reset();
         crate::test_nat_type();
         if config::is_outgoing_only() {
             loop {
@@ -504,6 +505,9 @@ impl RendezvousMediator {
                     if timeout || (last_register_sent.is_none() && expired) {
                         if timeout {
                             fails += 1;
+                            if last_register_resp.is_none() && crate::common::fortlink_ws_auto_switch(fails) {
+                                bail!("FortLink: no UDP answer from {}, switching to WebSocket", host);
+                            }
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
