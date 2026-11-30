@@ -10,3 +10,4 @@ build 9 - 2026-11-29 22:50:04 - aggiornamento automatico firmato FortLink + assi
 build 10 - 2026-11-30 11:17:55 - passaggio automatico al WebSocket se l'UDP non risponde
 build 11 - 2026-11-30 13:49:28 - Mac Apple Silicon su macos-latest (macos-26 senza runner disponibili)
 build 12 - 2026-11-30 14:35:20 - nuova icona FortLink (stile Réduit: schermo con merli + frecce)
+build 13 - 2026-11-30 20:05:27 - Wake-on-LAN tramite PC ponte
