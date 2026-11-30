@@ -1,5 +1,5 @@
 diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
-index dff45eb..bd30b57 100644
+index dff45eb..2443b47 100644
 --- a/src/rendezvous_server.rs
 +++ b/src/rendezvous_server.rs
 @@ -31,7 +31,7 @@ use hbb_common::{
@@ -237,12 +237,12 @@ index dff45eb..bd30b57 100644
 -                                (Instant::now(), HashMap::from([(ip.clone(), 1)])),
 -                            );
 -                        }
+-                    }
+-                    if changed {
+-                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
 +                    if let Some(res) = self.register_pk(rk, addr).await {
 +                        return send_rk_res(socket, addr, res).await;
                      }
--                    if changed {
--                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
--                    }
 -                    let mut msg_out = RendezvousMessage::new();
 -                    msg_out.set_register_pk_response(RegisterPkResponse {
 -                        result: register_pk_response::Result::OK.into(),
@@ -382,7 +382,34 @@ index dff45eb..bd30b57 100644
                      }
                      if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                          let mut msg_out = RendezvousMessage::new();
-@@ -545,14 +667,32 @@ impl RendezvousServer {
+@@ -530,6 +652,26 @@ impl RendezvousServer {
+                 Some(rendezvous_message::Union::LocalAddr(la)) => {
+                     allow_err!(self.handle_local_addr(la, addr, None).await);
+                 }
++                Some(rendezvous_message::Union::OnlineRequest(or)) => {
++                    // FortLink: WebSocket clients ask for online states on /ws/id
++                    // (port 21115 is only reachable over plain TCP)
++                    let mut states = BytesMut::zeroed((or.peers.len() + 7) / 8);
++                    for (i, peer_id) in or.peers.iter().enumerate() {
++                        if let Some(peer) = self.pm.get_in_memory(peer_id).await {
++                            let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i64;
++                            if elapsed < REG_TIMEOUT {
++                                states[i / 8] |= 0x01 << (7 - i % 8);
++                            }
++                        }
++                    }
++                    let mut msg_out = RendezvousMessage::new();
++                    msg_out.set_online_response(OnlineResponse {
++                        states: states.into(),
++                        ..Default::default()
++                    });
++                    Self::send_to_sink(sink, msg_out).await;
++                    return reg_id.is_some();
++                }
+                 Some(rendezvous_message::Union::TestNatRequest(tar)) => {
+                     let mut msg_out = RendezvousMessage::new();
+                     let mut res = TestNatResponse {
+@@ -545,14 +687,32 @@ impl RendezvousServer {
                      msg_out.set_test_nat_response(res);
                      Self::send_to_sink(sink, msg_out).await;
                  }
@@ -417,7 +444,7 @@ index dff45eb..bd30b57 100644
                  }
                  _ => {}
              }
-@@ -818,12 +958,34 @@ impl RendezvousServer {
+@@ -818,12 +978,34 @@ impl RendezvousServer {
          });
      }
  
@@ -453,7 +480,7 @@ index dff45eb..bd30b57 100644
                          allow_err!(s.send(Bytes::from(bytes)).await);
                      }
                      Sink::Ws(ws) => {
-@@ -1149,6 +1311,8 @@ impl RendezvousServer {
+@@ -1149,6 +1331,8 @@ impl RendezvousServer {
          ws: bool,
      ) -> ResultType<()> {
          let mut sink;
@@ -462,7 +489,7 @@ index dff45eb..bd30b57 100644
          if ws {
              use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
              let callback = |req: &Request, response: Response| {
-@@ -1158,10 +1322,14 @@ impl RendezvousServer {
+@@ -1158,10 +1342,14 @@ impl RendezvousServer {
                      .or_else(|| headers.get("X-Forwarded-For"))
                      .and_then(|header_value| header_value.to_str().ok());
                  if let Some(ip) = real_ip {
@@ -479,7 +506,7 @@ index dff45eb..bd30b57 100644
                      }
                  }
                  Ok(response)
-@@ -1169,24 +1337,123 @@ impl RendezvousServer {
+@@ -1169,24 +1357,123 @@ impl RendezvousServer {
              let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
              let (a, mut b) = ws_stream.split();
              sink = Some(Sink::Ws(a));

@@ -10,6 +10,8 @@ con la patch `fortlink-hbbs-tcp-register.patch`. Il relay (hbbr) è quello uffic
 - **Scambio di chiavi sulla TCP 21116** (schema v0 del client RustDesk): necessario ai client
   con utente loggato, che altrimenti falliscono con `Failed to secure tcp: deadline has elapsed`.
   Il server lo propone ai client che restano in silenzio per 1 s; poi il canale è cifrato (secretbox).
+- **Stato online via WebSocket**: risponde a `OnlineRequest` anche su `/ws/id` (i client con WebSocket
+  non usano la porta 21115), così la rubrica mostra correttamente i PC online.
 - Con WebSocket dietro proxy: IP reale da `X-Real-IP`, mantenendo la porta sorgente.
 
 ## Ricostruire il binario

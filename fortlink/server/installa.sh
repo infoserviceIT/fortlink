@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installa l'hbbs FortLink (registrazione TCP/WebSocket) al posto di quello ufficiale.
 set -euo pipefail
-TAG=fortlink-hbbs:1.1.16-fl2
+TAG=fortlink-hbbs:1.1.16-fl3
 SRV=/opt/fortlink-server
 DIR=$SRV/hbbs-fortlink
 SNIP=/etc/nginx/snippets/fortlink-ws.conf
