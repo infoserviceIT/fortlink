@@ -14,8 +14,17 @@
   main { max-width:820px; margin:24px auto; padding:0 16px; }
   .box { background:#fff; border:1px solid var(--bordo); border-radius:8px; padding:18px 20px; margin-bottom:16px; }
   h2 { margin:0 0 10px; font-size:18px; color:var(--blu); }
-  .avviso { background:#FDECEA; border-color:#F5A9A0; } .avviso h2 { color:#B42318; }
-  .collaudo { background:#FFF7E0; border-color:#F2D27A; }
+  .avviso { background:#FFF7E0; border-color:#F2D27A; font-size:14px; line-height:1.45; } .avviso strong.titolo { color:#8A5A00; }
+  .rapida { border:2px solid var(--blu); background:#EEF3FB; }
+  .rapida .riga { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; }
+  .rapida .riga p { flex:1 1 300px; margin:0; }
+  .rapida .bottone { font-size:16px; padding:14px 22px; margin:0; }
+  details.box { padding:0; } details.box > summary { cursor:pointer; padding:16px 20px; font-weight:bold; color:var(--blu); font-size:16px; list-style:none; }
+  details.box > summary::before { content:"\25B8"; display:inline-block; width:18px; transition:transform .15s; }
+  details.box[open] > summary::before { transform:rotate(90deg); }
+  details.box > summary::-webkit-details-marker { display:none; }
+  details.box > .contenuto { padding:0 20px 16px; }
+  .link-secondario { font-size:14px; color:var(--blu); }
   .sistemi { display:grid; grid-template-columns:repeat(auto-fit, minmax(118px, 1fr)); gap:10px; }
   .sistemi button { background:#fff; border:2px solid var(--bordo); border-radius:8px; padding:12px 6px; cursor:pointer; font-size:14px; color:var(--testo); }
   .sistemi button svg { display:block; margin:0 auto 6px; width:34px; height:34px; fill:var(--blu); }
@@ -34,17 +43,23 @@
 <body>
 <div class="barra"><img src="/fortlink-icon.svg" alt="" style="width:30px;height:30px;vertical-align:middle;margin-right:10px;border-radius:7px">FortLink <span>assistenza remota Infoservice</span></div>
 <main>
-  <div class="box collaudo"><strong>Servizio in collaudo.</strong> Usalo solo se te lo ha chiesto un tecnico Infoservice.</div>
-
   <div class="box avviso">
-    <h2>Prima di tutto</h2>
-    Avvia FortLink <strong>solo se stai parlando con un tecnico Infoservice</strong> che conosci.
-    Infoservice non ti contatta mai di sua iniziativa per chiederti di installare programmi.
-    Se hai dubbi, chiudi e chiamaci al numero che trovi su <a href="https://www.infoservicelab.it">infoservicelab.it</a>.
+    <strong class="titolo">Attenzione alle truffe:</strong> usa FortLink <strong>solo se stai parlando con un tecnico Infoservice</strong> che conosci. Infoservice non ti contatta mai di sua iniziativa per farti installare programmi. Nel dubbio chiudi e chiamaci al numero su <a href="https://www.infoservicelab.it">infoservicelab.it</a>.
+  </div>
+
+  <div class="box rapida" id="rapida">
+    <h2>Un tecnico ti sta assistendo adesso?</h2>
+    <div class="riga" id="rapida-win">
+      <p>Scarica e apri l'<strong>assistenza rapida</strong>: non installa nulla e si chiude a fine assistenza. Comunica al tecnico l'<strong>ID</strong> che vedi e, quando si collega, premi <strong>Accetta</strong>.</p>
+      <a class="bottone" href="/scarica/assistenza-rapida">Avvia assistenza rapida</a>
+    </div>
+    <p class="consiglio">Se Windows mostra <em>«Windows ha protetto il PC»</em>: <strong>Ulteriori informazioni</strong> &rarr; <strong>Esegui comunque</strong> (il programma non ha ancora una firma digitale).</p>
+    <p class="consiglio" id="rapida-altri" style="display:none">L'assistenza rapida senza installazione esiste solo per Windows: sugli altri dispositivi installa FortLink qui sotto, bastano un paio di minuti.</p>
   </div>
 
   <div class="box">
-    <h2>Scegli il tuo dispositivo</h2>
+    <h2>Installa FortLink</h2>
+    <p class="consiglio" style="margin-top:0">Per avere FortLink sempre disponibile, anche per l'assistenza quando non sei al computer.</p>
     <div class="riconosciuto" id="riconosciuto"></div>
     <div class="sistemi">
       <button data-s="windows"><svg viewBox="0 0 24 24"><path d="M3 5.5l7.5-1v7H3zm0 13l7.5 1v-7H3zm8.5 1.1L21 21v-8.5h-9.5zm0-15.2v7.1H21V3z"/></svg>Windows</button>
@@ -58,16 +73,14 @@
   <!-- WINDOWS -->
   <div class="box sezione" id="s-windows">
     <h2>Windows</h2>
-    <p><strong>Assistenza rapida:</strong> non installa nulla, è già configurata per il server Infoservice e si chiude a fine assistenza. Il tecnico può collegarsi solo dopo che hai premuto <strong>Accetta</strong>.</p>
-    <a class="bottone" href="/scarica/assistenza-rapida" id="win-x64">Assistenza rapida per Windows</a>
-    <a class="bottone secondario" href="/scarica/assistenza-windows" id="win-installa">Installazione completa per Windows</a>
-    <a class="bottone secondario" href="/scarica/windows-arm" id="win-arm">Windows su ARM (es. Surface Pro X, Snapdragon)</a>
+    <a class="bottone" href="/scarica/assistenza-windows" id="win-x64">Scarica FortLink per Windows</a>
+    <a class="bottone secondario" href="/scarica/windows-arm" id="win-arm">Windows su ARM (Surface Pro X, Snapdragon)</a>
     <ol>
       <li>Apri il file scaricato. Se Windows mostra <em>«Windows ha protetto il PC»</em>, premi <strong>Ulteriori informazioni</strong> e poi <strong>Esegui comunque</strong>: succede perché il programma non ha ancora una firma digitale.</li>
-      <li>Comunica al tecnico il tuo <strong>ID</strong> che vedi sullo schermo.</li>
-      <li>Quando il tecnico si collega compare una finestra: premi <strong>Accetta</strong>. Puoi chiudere il collegamento quando vuoi.</li>
+      <li>Premi <strong>Installa</strong> e conferma. FortLink è già configurato per il server Infoservice e si aggiornerà da solo.</li>
+      <li>Per farti assistere, comunica al tecnico l'<strong>ID</strong> che vedi in FortLink.</li>
     </ol>
-    <p class="consiglio">Serve FortLink installato in modo permanente, per l'assistenza anche quando non sei al computer? Usa <strong>Installazione completa per Windows</strong> (al primo avvio scegli <strong>Installa</strong>), oppure chiedi a Infoservice il link dedicato alla tua azienda: il PC verrà riconosciuto automaticamente.</p>
+    <p class="consiglio">Sei un cliente Infoservice? Chiedici il link dedicato alla tua azienda: il PC verrà riconosciuto automaticamente.</p>
   </div>
 
   <!-- MAC -->
@@ -117,20 +130,24 @@
     </ol>
   </div>
 
-  <div class="box">
-    <h2>Configurazione manuale</h2>
+  <details class="box">
+    <summary>Configurazione manuale</summary>
+    <div class="contenuto">
     <p class="consiglio">Per l'app RustDesk ufficiale (iPhone/iPad) o se l'importazione non funziona, in <strong>Impostazioni &rarr; Rete &rarr; Server ID/Relay</strong> scrivi:</p>
     <p>ID Server: <code>fortlink.infoservicelab.it</code><br>
        API Server: <code>https://fortlink.infoservicelab.it</code><br>
        Key: <code>VKrZNULB0xERO79HUApQDY6SYz4AoRuOGGF2F0a4+eQ=</code><br>
        Relay Server: lascia vuoto</p>
-  </div>
+    </div>
+  </details>
 
-  <div class="box">
-    <h2>Verifica del file scaricato</h2>
+  <details class="box">
+    <summary>Verifica del file scaricato (SHA-256)</summary>
+    <div class="contenuto">
     <p class="consiglio">FortLink non ha ancora una firma digitale. Per essere sicuro che il file sia quello originale di Infoservice, confronta la sua impronta SHA-256 con quella qui sotto (Windows: <code>Get-FileHash NOMEFILE</code> in PowerShell; Mac/Linux: <code>shasum -a 256 NOMEFILE</code>). Se non coincide, non aprirlo e chiamaci.</p>
     <div id="sha256"><!--SHA256--></div>
-  </div>
+    </div>
+  </details>
 
   <p class="piccolo">FortLink è una versione personalizzata di <a href="https://github.com/rustdesk/rustdesk">RustDesk</a>, software open source distribuito con licenza AGPL-3.0. Il codice sorgente di FortLink è disponibile su <a href="https://github.com/infoserviceIT/fortlink">github.com/infoserviceIT/fortlink</a>. Il server è gestito da Infoservice di Federico Copeta, Coldrerio (CH).
   Questa pagina non usa cookie né statistiche.</p>
@@ -160,6 +177,7 @@
         : /Linux|X11/i.test(ua) ? "linux" : "windows";
   document.getElementById("riconosciuto").textContent = "Abbiamo riconosciuto: " + nomi[s] + ". Se non è corretto, scegli qui sotto.";
   mostra(s);
+  if (s !== "windows") { document.getElementById("rapida-win").style.display = "none"; document.getElementById("rapida-altri").style.display = "block"; document.querySelector("#rapida .consiglio").style.display = "none"; }
 
   // architettura: Chrome/Edge la dichiarano; Safari no (in quel caso resta il consiglio)
   if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
