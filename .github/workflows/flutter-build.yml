@@ -1140,7 +1140,7 @@ jobs:
           sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG"
           codesign --force --deep --sign - ./flutter/build/macos/Build/Products/Release/FortLink.app
           codesign --verify --deep --strict ./flutter/build/macos/Build/Products/Release/FortLink.app
-          create-dmg --icon "FortLink.app" 200 190 --hide-extension "FortLink.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg ./flutter/build/macos/Build/Products/Release/FortLink.app
+          create-dmg --volname "FortLink" --icon "FortLink.app" 200 190 --hide-extension "FortLink.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg ./flutter/build/macos/Build/Products/Release/FortLink.app
 
       - name: Upload unsigned macOS app
         if: env.UPLOAD_ARTIFACT == 'true'
@@ -1173,7 +1173,7 @@ jobs:
               exit 1
             fi
           fi
-          create-dmg --icon "FortLink.app" 200 190 --hide-extension "FortLink.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}.dmg ./flutter/build/macos/Build/Products/Release/FortLink.app
+          create-dmg --volname "FortLink" --icon "FortLink.app" 200 190 --hide-extension "FortLink.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}.dmg ./flutter/build/macos/Build/Products/Release/FortLink.app
           codesign --force --options runtime -s ${{ secrets.MACOS_CODESIGN_IDENTITY }} --deep --strict rustdesk-${{ env.VERSION }}.dmg -vvv
           # notarize the rustdesk-${{ env.VERSION }}.dmg
           rcodesign notary-submit --api-key-path ${{ github.workspace }}/rustdesk.json  --staple rustdesk-${{ env.VERSION }}.dmg
