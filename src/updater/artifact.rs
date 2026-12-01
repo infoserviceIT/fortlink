@@ -154,6 +154,9 @@ fn read_limited_response_bytes<R: Read>(
     Ok(bytes)
 }
 
+// FortLink: gli installer degli aggiornamenti arrivano dalle release del fork infoserviceIT/fortlink
+const UPDATE_RELEASE_REPOS: &[(&str, &str)] = &[("rustdesk", "rustdesk"), ("infoserviceIT", "fortlink")];
+
 pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
     let parsed = url::Url::parse(url).ok()?;
     // Check the raw prefix before Url normalizes default ports.
@@ -177,8 +180,9 @@ pub fn get_update_download_file_from_url(url: &str) -> Option<PathBuf> {
     let tag = segments.next()?;
     let filename = segments.next()?;
 
-    if owner != "rustdesk"
-        || repo != "rustdesk"
+    if !UPDATE_RELEASE_REPOS
+        .iter()
+        .any(|(o, r)| owner.eq_ignore_ascii_case(o) && repo == *r)
         || releases != "releases"
         || download != "download"
         || tag.is_empty()
@@ -222,6 +226,22 @@ mod tests {
             file.file_name().and_then(|name| name.to_str()),
             Some("rustdesk-1.4.0-x86_64.dmg")
         );
+    }
+
+    #[test]
+    fn update_download_file_accepts_fortlink_release_urls() {
+        let file = get_update_download_file_from_url(
+            "https://github.com/infoserviceIT/fortlink/releases/download/fortlink-b14/rustdesk-1.5.3-x86_64.exe",
+        )
+        .expect("valid FortLink release asset URL");
+        assert_eq!(
+            file.file_name().and_then(|name| name.to_str()),
+            Some("rustdesk-1.5.3-x86_64.exe")
+        );
+        assert!(get_update_download_file_from_url(
+            "https://github.com/infoserviceIT/other/releases/download/fortlink-b14/rustdesk.exe"
+        )
+        .is_none());
     }
 
     #[test]
