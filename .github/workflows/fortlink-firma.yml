@@ -11,6 +11,9 @@ permissions:
 jobs:
   firma-aggiornamento:
     runs-on: ubuntu-22.04
+    # Il seme di firma sta nell'Environment "firma" (revisore obbligatorio: Federico):
+    # ogni firma aspetta l'approvazione su GitHub prima di poter leggere il Secret.
+    environment: firma
     permissions:
       contents: write
     env:
