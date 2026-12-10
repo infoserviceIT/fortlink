@@ -132,10 +132,34 @@ pub fn fortlink_wol(macs: &serde_json::Value) {
                 if ipv4.addr.is_loopback() {
                     continue;
                 }
-                allow_err!(wol::send_wol(mac_addr, None, Some(std::net::IpAddr::V4(ipv4.addr))));
+                let da = Some(std::net::IpAddr::V4(ipv4.addr));
+                // broadcast generale e broadcast della sottorete (es. 192.168.1.255): alcuni
+                // sistemi mandano il primo solo sull'interfaccia predefinita
+                allow_err!(wol::send_wol(mac_addr, None, da));
+                if (8..=30).contains(&ipv4.prefix_len) {
+                    let maschera = u32::MAX << (32 - ipv4.prefix_len as u32);
+                    let bcast = std::net::Ipv4Addr::from(u32::from(ipv4.addr) | !maschera);
+                    allow_err!(wol::send_wol(mac_addr, Some(std::net::IpAddr::V4(bcast)), da));
+                }
             }
         }
     }
+}
+
+// FortLink: reti locali di questo PC per la scelta del PC ponte del Wake-on-LAN (10/12/2026).
+// Solo le interfacce con un gateway (reti vere, non adattatori virtuali), formato "ip/prefisso".
+// Il server API le confronta con l'IP locale del PC da accendere: il magic packet non
+// attraversa i router, quindi il ponte deve stare nella stessa sottorete.
+#[cfg(not(target_os = "ios"))]
+pub fn fortlink_reti() -> Vec<String> {
+    default_net::get_interfaces()
+        .into_iter()
+        .filter(|i| i.gateway.is_some())
+        .flat_map(|i| i.ipv4.into_iter())
+        .filter(|n| !n.addr.is_loopback() && !n.addr.is_link_local() && (8..=30).contains(&n.prefix_len))
+        .map(|n| format!("{}/{}", n.addr, n.prefix_len))
+        .take(8)
+        .collect()
 }
 
 // FortLink: configurazione integrata (server, chiave, API, nome app).

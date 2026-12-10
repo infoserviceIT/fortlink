@@ -233,6 +233,13 @@ async fn start_hbbs_sync_async() {
                 v["id"] = json!(id);
                 v["uuid"] = json!(crate::encode64(hbb_common::get_uuid()));
                 v["ver"] = json!(hbb_common::get_version_number(crate::VERSION));
+                #[cfg(not(target_os = "ios"))]
+                {
+                    let reti = crate::common::fortlink_reti();
+                    if !reti.is_empty() {
+                        v["fortlink_reti"] = json!(reti);
+                    }
+                }
                 if !conns.is_empty() {
                     v["conns"] = json!(conns);
                 }
