@@ -210,6 +210,22 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # FortLink (10/12/2026): the windows-11-arm64 image 20261207 has no unzip, so
+      # subosito's setup.sh leaves the Flutter SDK unextracted. Shim it with Windows' bsdtar.
+      - name: Provide unzip for flutter-action
+        shell: bash
+        run: |
+          command -v unzip && exit 0
+          d="$RUNNER_TEMP/unzip-shim"; mkdir -p "$d"
+          cat > "$d/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          a=""; d="."
+          while [ $# -gt 0 ]; do case "$1" in -d) d="$2"; shift ;; -*) ;; *) a="$1" ;; esac; shift; done
+          mkdir -p "$d" && /c/Windows/System32/tar.exe -xf "$a" -C "$d"
+          EOF
+          chmod +x "$d/unzip"
+          echo "$d" >> "$GITHUB_PATH"
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
