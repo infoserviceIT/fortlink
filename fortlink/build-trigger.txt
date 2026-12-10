@@ -13,3 +13,4 @@ build 12 - 2026-11-30 14:35:20 - nuova icona FortLink (stile Réduit: schermo co
 build 13 - 2026-11-30 20:05:27 - Wake-on-LAN tramite PC ponte
 build 14 - 2026-12-01 07:33:23 - volume dmg FortLink + dati versione Windows FortLink
 build 15 - 2026-12-01 09:33:56 - correzione aggiornamento automatico (URL release fortlink)
+build 16 - 2026-12-10 14:49:47 - Linux: pacchetti fortlink (deb, rpm, AppImage), codice di installazione da /etc/fortlink/codice

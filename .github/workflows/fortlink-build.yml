@@ -82,3 +82,35 @@ jobs:
             --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk --release-base-url "$BASE"
       - name: Pubblica i metadati firmati nella release
         run: gh release upload "$TAG" rustdesk-update.json rustdesk-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Linux (10/12/2026): i pacchetti rustdesk-* del build diventano fortlink-* (deb, rpm, rpm SUSE,
+  # AppImage) con comando, servizio e cartelle "fortlink" (fortlink/linux-ripacchetta.sh).
+  linux-fortlink:
+    needs: build
+    if: ${{ always() }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      TAG: fortlink-b${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Strumenti rpm
+        run: sudo apt-get update -q && sudo apt-get install -y -q rpm cpio
+      - name: Scarica i pacchetti Linux della release
+        run: |
+          set -euo pipefail
+          mkdir -p linux-in linux-out
+          for p in 'rustdesk-*.deb' 'rustdesk-*.rpm' 'rustdesk-*.AppImage'; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$p" -D linux-in || true
+          done
+          rm -f linux-in/*sciter*
+          ls -l linux-in
+          ls linux-in/*.deb >/dev/null
+      - name: Rinomina in FortLink
+        run: bash fortlink/linux-ripacchetta.sh linux-in "${{ github.run_number }}" linux-out
+      - name: Pubblica nella release
+        run: gh release upload "$TAG" linux-out/fortlink-* --repo "$GITHUB_REPOSITORY" --clobber

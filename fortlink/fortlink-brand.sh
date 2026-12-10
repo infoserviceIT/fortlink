@@ -183,5 +183,10 @@ grep -q 'FORTLINK_BUILD:' .github/workflows/flutter-build.yml || \
   sed -i '0,/^env:$/s//env:\n  FORTLINK_BUILD: "${{ github.run_number }}"/' .github/workflows/flutter-build.yml
 grep -q 'FORTLINK_BUILD:' .github/workflows/flutter-build.yml || { echo "ERRORE: FORTLINK_BUILD non inserito"; exit 1; }
 
+echo "== 10. Linux: titolo e icona della finestra (i pacchetti li rinomina linux-ripacchetta.sh) =="
+F=flutter/linux/my_application.cc
+sed -i 's|gtk_icon_theme_load_icon(theme, "rustdesk", icons\[i\]|gtk_icon_theme_load_icon(theme, "fortlink", icons[i]|; s|gtk_header_bar_set_title(header_bar, "rustdesk");|gtk_header_bar_set_title(header_bar, "FortLink");|; s|gtk_window_set_title(window, "rustdesk");|gtk_window_set_title(window, "FortLink");|' "$F"
+grep -q 'gtk_window_set_title(window, "FortLink");' "$F" || { echo "ERRORE: my_application.cc cambiato upstream"; exit 1; }
+
 rm -rf "$TMP"
 echo "OK - branding $APP_NAME applicato."

@@ -2547,6 +2547,22 @@ fn fortlink_codice_da_nome_exe() -> Option<String> {
     }
 }
 
+// FortLink: su Linux il codice di installazione lo scrive lo script di installazione
+// (installa-linux.sh) in /etc/fortlink/codice: vale per .deb, .rpm e AppImage.
+#[cfg(target_os = "linux")]
+fn fortlink_codice_da_file() -> Option<String> {
+    let testo = std::fs::read_to_string("/etc/fortlink/codice").ok()?;
+    let codice = testo.trim().to_uppercase();
+    if codice.len() == 10
+        && codice.chars().all(|c| c.is_ascii_alphanumeric())
+        && codice.chars().any(|c| c.is_ascii_digit())
+    {
+        Some(codice)
+    } else {
+        None
+    }
+}
+
 // FortLink: "FortLink-Assistenza.exe" = assistenza rapida (come QuickSupport): solo connessioni
 // in entrata, nessuna installazione, accesso solo con clic di conferma (niente password).
 #[cfg(windows)]
@@ -2650,11 +2666,18 @@ pub fn fortlink_wol(macs: &serde_json::Value) {
 // FortLink: configurazione integrata (server, chiave, API, nome app).
 // Applicata a ogni avvio prima di qualsiasi custom client.
 pub fn apply_fortlink_builtin() {
-    // Su Linux il nome interno resta "RustDesk": pacchetti .deb/AppImage, servizio
-    // systemd (rustdesk.service) e processi usano quel nome.
-    #[cfg(not(target_os = "linux"))]
+    // Su Linux (dalla b16) anche comando, servizio systemd (fortlink.service), cartelle
+    // (/usr/share/fortlink, ~/.config/fortlink) e processi si chiamano "fortlink":
+    // i pacchetti vengono rinominati da fortlink/linux-ripacchetta.sh.
+    *config::APP_NAME.write().unwrap() = "FortLink".to_owned();
+    #[cfg(target_os = "linux")]
     {
-        *config::APP_NAME.write().unwrap() = "FortLink".to_owned();
+        if let Some(codice) = fortlink_codice_da_file() {
+            let v = format!("FL:{}", codice);
+            if config::Config::get_option("preset-note") != v {
+                config::Config::set_option("preset-note".to_owned(), v);
+            }
+        }
     }
     #[cfg(windows)]
     {

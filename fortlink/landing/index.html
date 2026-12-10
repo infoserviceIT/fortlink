@@ -123,10 +123,14 @@
   <!-- LINUX -->
   <div class="box sezione" id="s-linux">
     <h2>Linux</h2>
-    <a class="bottone" href="/scarica/linux-deb">Ubuntu / Debian (.deb)</a>
-    <a class="bottone secondario" href="/scarica/linux-appimage">Altre distribuzioni (AppImage)</a>
+    <p>Il modo più semplice: apri il <strong>Terminale</strong> e incolla questo comando. Riconosce da solo la distribuzione (Ubuntu, Debian, Fedora, Rocky, Alma, openSUSE...), installa FortLink come servizio e ti chiede il <strong>codice di installazione</strong> che ti ha dato Infoservice (se non lo hai, premi Invio).</p>
+    <p><code>curl -fsSL https://fortlink.infoservicelab.it/installa-linux.sh | sudo bash</code></p>
+    <p class="consiglio">Se sei un cliente Infoservice, nel portale trovi lo stesso comando con il tuo codice già inserito.</p>
+    <a class="bottone secondario" href="/linux/fortlink-amd64.deb">Ubuntu / Debian (.deb)</a>
+    <a class="bottone secondario" href="/linux/fortlink-x86_64.rpm">Fedora / RHEL / Rocky / Alma (.rpm)</a>
+    <a class="bottone secondario" href="/linux/fortlink-x86_64.AppImage">Altre distribuzioni (AppImage)</a>
     <ol>
-      <li>Installa il pacchetto (o rendi eseguibile l'AppImage) e apri FortLink: è già configurato.</li>
+      <li>In alternativa installa il pacchetto a mano (o rendi eseguibile l'AppImage) e apri FortLink: è già configurato. Processori ARM: stessi file con <code>arm64</code>/<code>aarch64</code> nel nome.</li>
     </ol>
   </div>
 

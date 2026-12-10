@@ -91,9 +91,29 @@ want = {  # nome /scarica  ->  regex sul nome dell'asset (in ordine di preferenz
  "mac-apple-silicon":  [r"-aarch64\.dmg$"],
  "mac-intel":          [r"-x86_64\.dmg$"],
  "android":            [r"-universal-signed\.apk$", r"-universal\.apk$"],
- "linux-deb":          [r"-x86_64\.deb$"],
- "linux-appimage":     [r"-x86_64\.AppImage$"],
+ "linux-deb":          [r"^fortlink-.*-x86_64\.deb$", r"-x86_64\.deb$"],
+ "linux-appimage":     [r"^fortlink-.*-x86_64\.AppImage$", r"-x86_64\.AppImage$"],
 }
+# Linux (10/12/2026): pacchetti FortLink rinominati, pubblicati in <landing>/linux/ con nomi fissi
+# (li scarica installa-linux.sh). Dalla release piu' recente che li contiene.
+want_linux = {
+ "fortlink-amd64.deb":         r"^fortlink-.*-x86_64\.deb$",
+ "fortlink-arm64.deb":         r"^fortlink-.*-aarch64\.deb$",
+ "fortlink-x86_64.rpm":        r"^fortlink-.*\.x86_64\.rpm$",
+ "fortlink-aarch64.rpm":       r"^fortlink-.*\.aarch64\.rpm$",
+ "fortlink-x86_64-suse.rpm":   r"^fortlink-.*\.x86_64-suse\.rpm$",
+ "fortlink-aarch64-suse.rpm":  r"^fortlink-.*\.aarch64-suse\.rpm$",
+ "fortlink-x86_64.AppImage":   r"^fortlink-.*-x86_64\.AppImage$",
+ "fortlink-aarch64.AppImage":  r"^fortlink-.*-aarch64\.AppImage$",
+}
+sel_linux = {}
+for k, pat in want_linux.items():
+    for r in rels:
+        hit = [a for a in r["assets"] if re.search(pat, a["name"])]
+        if hit:
+            sel_linux[k] = hit[0]["browser_download_url"]; break
+json.dump(sel_linux, open(f"{work}/sel_linux.json", "w"), indent=1)
+for k, v in sel_linux.items(): print(f"  linux/{k:26s} <- {v.rsplit('/',2)[-2]}/{v.rsplit('/',1)[-1]}")
 sel = {}
 for k, pats in want.items():
     for p in pats:
@@ -139,6 +159,23 @@ if [ -n "$LANDING" ]; then
   curl -fsSL "$RAW/icon.svg" -o "$WORK/fortlink-icon.svg"
   if [ "$PROVA" = 1 ]; then echo "  [PROVA] $LANDING"; else
     cp -p "$LANDING" "$LANDING.bak-$STAMP"
+    # Linux: pacchetti in <landing>/linux/ e script di installazione (10/12/2026)
+    python3 - "$WORK" "$(dirname "$LANDING")" <<'PY'
+import json, os, subprocess, sys
+work, root = sys.argv[1], sys.argv[2]
+sel = json.load(open(f"{work}/sel_linux.json"))
+d = os.path.join(root, "linux"); os.makedirs(d, exist_ok=True); os.chmod(d, 0o755)
+for nome, url in sel.items():
+    dest = os.path.join(d, nome); tmp = dest + ".new"
+    subprocess.run(["curl", "-fsSL", "-o", tmp, url], check=True)
+    if os.path.getsize(tmp) < 1_000_000:
+        os.remove(tmp); raise SystemExit(f"{nome}: file scaricato troppo piccolo, interrompo")
+    os.replace(tmp, dest); os.chmod(dest, 0o644)
+    print(f"  OK linux/{nome} ({os.path.getsize(dest)//1048576} MB)")
+PY
+    curl -fsSL "$RAW/installa-linux.sh" -o "$WORK/installa-linux.sh"
+    bash -n "$WORK/installa-linux.sh"
+    install -m 644 "$WORK/installa-linux.sh" "$(dirname "$LANDING")/installa-linux.sh"
     # impronte SHA-256 dei file effettivamente pubblicati (sicurezza 5)
     python3 - "$WORK" "$(dirname "$LANDING")" <<'PY'
 import hashlib, html, json, os, sys
@@ -147,13 +184,16 @@ m = json.load(open(f"{work}/map.json"))
 nomi = {"assistenza-windows": "Windows", "windows-arm": "Windows ARM", "mac-apple-silicon": "Mac Apple Silicon",
         "mac-intel": "Mac Intel", "android": "Android", "linux-deb": "Linux .deb", "linux-appimage": "Linux AppImage"}
 righe, testo = [], []
-for k, etichetta in nomi.items():
-    f = m["files"].get(k)
+voci = [(etichetta, m["files"].get(k)) for k, etichetta in nomi.items()]
+ld = os.path.join(root, "linux")
+if os.path.isdir(ld):
+    voci += [("Linux " + n[len("fortlink-"):], os.path.join(ld, n)) for n in sorted(os.listdir(ld)) if n.startswith("fortlink-")]
+for etichetta, f in voci:
     if not f or not os.path.isfile(f): continue
     h = hashlib.sha256()
     with open(f, "rb") as fh:
         for b in iter(lambda: fh.read(1 << 20), b""): h.update(b)
-    nome = os.path.basename(f)
+    nome = os.path.relpath(f, root) if f.startswith(ld + os.sep) else os.path.basename(f)
     righe.append(f'<tr><td>{html.escape(etichetta)}</td><td><code>{html.escape(nome)}</code></td><td><code>{h.hexdigest()}</code></td></tr>')
     testo.append(f"{h.hexdigest()}  {nome}")
 tab = '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th align="left">Sistema</th><th align="left">File</th><th align="left">SHA-256</th></tr>' + "".join(righe) + "</table>"
