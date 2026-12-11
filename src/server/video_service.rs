@@ -690,6 +690,8 @@ fn run(vs: VideoService) -> ResultType<()> {
             )?
         }
     };
+    #[cfg(target_os = "linux")]
+    let _fortlink_hw = crate::fortlink_hw::SessioneHw::avvia(encoder.is_hardware());
     #[cfg(feature = "vram")]
     c.set_output_texture(encoder.input_texture());
     #[cfg(target_os = "android")]

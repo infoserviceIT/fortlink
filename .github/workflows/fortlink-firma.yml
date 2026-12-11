@@ -60,6 +60,17 @@ jobs:
               echo "::warning::$f non presente in $TAG: escluso dalla firma"
             fi
           done
+          # Linux (11/12/2026): pacchetti fortlink-* per l'aggiornamento automatico
+          for spec in "x86_64 deb fortlink-$VERSION-x86_64.deb" "aarch64 deb fortlink-$VERSION-aarch64.deb" \
+                      "x86_64 rpm fortlink-$VERSION-fl$BUILD.x86_64.rpm" "aarch64 rpm fortlink-$VERSION-fl$BUILD.aarch64.rpm" \
+                      "x86_64 rpm-suse fortlink-$VERSION-fl$BUILD.x86_64-suse.rpm" "aarch64 rpm-suse fortlink-$VERSION-fl$BUILD.aarch64-suse.rpm"; do
+            set -- $spec
+            if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$3" -D artifacts; then
+              ARGS="$ARGS --artifact linux $1 $2 ./artifacts/$3"; VARGS="$VARGS --artifact ./artifacts/$3"
+            else
+              echo "::warning::$3 non presente in $TAG: escluso dalla firma"
+            fi
+          done
           [ -f "artifacts/rustdesk-$VERSION-x86_64.exe" ] || { echo "manca l'installer Windows x86_64"; exit 1; }
           echo "ARGS=$ARGS" >> "$GITHUB_ENV"; echo "VARGS=$VARGS" >> "$GITHUB_ENV"
           ls -l artifacts

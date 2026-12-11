@@ -219,9 +219,9 @@ if [ -n "$LANDING" ]; then
   elif [ "$PROVA" = 1 ]; then echo "  [PROVA] $D/ultima.json -> build $B"
   else
     mkdir -p "$D"
-    printf '{"build":%s,"pubblicata":"%s"}\n' "$B" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$D/ultima.json.tmp"
+    printf '{"build":%s,"versione":"1.0.%s","pubblicata":"%s"}\n' "$B" "$B" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$D/ultima.json.tmp"
     chmod 644 "$D/ultima.json.tmp"; mv "$D/ultima.json.tmp" "$D/ultima.json"
-    echo "  OK i client FortLink installati si aggiorneranno alla build $B (entro 24 ore, a sessioni chiuse)"
+    echo "  OK i client FortLink installati (Windows, Mac, Linux deb/rpm) si aggiorneranno a FortLink 1.0.$B (entro 24 ore, a sessioni chiuse)"
   fi
 fi
 echo "Fatto. Prova: https://fortlink.infoservicelab.it/"

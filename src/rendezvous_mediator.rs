@@ -313,6 +313,8 @@ impl RendezvousMediator {
 
     pub async fn start_all() {
         crate::common::fortlink_ws_auto_reset();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        crate::fortlink_hw::applica();
         crate::test_nat_type();
         if config::is_outgoing_only() {
             loop {

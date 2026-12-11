@@ -2754,6 +2754,9 @@ pub fn main_get_printer_names() -> SyncReturn<String> {
 }
 
 pub fn main_get_common(key: String) -> String {
+    if key == "fortlink-versione" {
+        return crate::common::fortlink_versione();
+    }
     if key == "is-printer-installed" {
         #[cfg(target_os = "windows")]
         {

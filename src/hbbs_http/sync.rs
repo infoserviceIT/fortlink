@@ -240,6 +240,11 @@ async fn start_hbbs_sync_async() {
                         v["fortlink_reti"] = json!(reti);
                     }
                 }
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                {
+                    v["fortlink_versione"] = json!(crate::common::fortlink_versione());
+                    v["fortlink_hwcodec"] = crate::fortlink_hw::stato();
+                }
                 if !conns.is_empty() {
                     v["conns"] = json!(conns);
                 }
@@ -264,6 +269,12 @@ async fn start_hbbs_sync_async() {
                         if let Some(macs) = rsp.remove("fortlink_wol") {
                             #[cfg(not(target_os = "ios"))]
                             crate::common::fortlink_wol(&macs);
+                        }
+                        if let Some(hw) = rsp.remove("fortlink_hwcodec") {
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            crate::fortlink_hw::comando(hw.as_str().unwrap_or_default());
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            let _ = hw;
                         }
                         if let Some(strategy) = rsp.remove("strategy") {
                             if let Ok(strategy) = serde_json::from_value::<StrategyOptions>(strategy) {

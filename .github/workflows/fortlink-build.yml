@@ -25,9 +25,11 @@ jobs:
   # Il client accetta solo rustdesk-update.json firmato con questa chiave (src/update_metadata.rs).
   # I clienti si aggiornano solo quando la build viene pubblicata sulla VPS (aggiornamenti/ultima.json).
   firma-aggiornamento:
-    needs: build
+    needs: [build, linux-fortlink]
     if: ${{ always() }}
     runs-on: ubuntu-22.04
+    # come in fortlink-firma.yml: il seme sta nell'Environment "firma" (approvazione di Federico)
+    environment: firma
     permissions:
       contents: write
     env:
@@ -53,6 +55,21 @@ jobs:
           for f in x86_64.exe aarch64.exe aarch64.dmg x86_64.dmg; do
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "rustdesk-$VERSION-$f" -D artifacts
           done
+          # Linux (11/12/2026): pacchetti fortlink-* per l'aggiornamento automatico (facoltativi)
+          for p in "fortlink-$VERSION-x86_64.deb" "fortlink-$VERSION-aarch64.deb" \
+                   "fortlink-$VERSION-fl$BUILD.x86_64.rpm" "fortlink-$VERSION-fl$BUILD.aarch64.rpm" \
+                   "fortlink-$VERSION-fl$BUILD.x86_64-suse.rpm" "fortlink-$VERSION-fl$BUILD.aarch64-suse.rpm"; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$p" -D artifacts || echo "manca $p"
+          done
+          : > linux-sign.txt; : > linux-verify.txt
+          add() { [ -f "artifacts/$4" ] && { echo "--artifact $1 $2 $3 ./artifacts/$4" >> linux-sign.txt; echo "--artifact ./artifacts/$4" >> linux-verify.txt; } || true; }
+          add linux x86_64 deb "fortlink-$VERSION-x86_64.deb"
+          add linux aarch64 deb "fortlink-$VERSION-aarch64.deb"
+          add linux x86_64 rpm "fortlink-$VERSION-fl$BUILD.x86_64.rpm"
+          add linux aarch64 rpm "fortlink-$VERSION-fl$BUILD.aarch64.rpm"
+          add linux x86_64 rpm-suse "fortlink-$VERSION-fl$BUILD.x86_64-suse.rpm"
+          add linux aarch64 rpm-suse "fortlink-$VERSION-fl$BUILD.aarch64-suse.rpm"
+          cat linux-sign.txt
           ls -l artifacts
       - name: Controlla che il seme corrisponda alla chiave nel client
         env:
@@ -68,6 +85,7 @@ jobs:
             --artifact windows aarch64 exe "./artifacts/rustdesk-$VERSION-aarch64.exe" \
             --artifact macos aarch64 dmg "./artifacts/rustdesk-$VERSION-aarch64.dmg" \
             --artifact macos x86_64 dmg "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            $(cat linux-sign.txt) \
             --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk \
             --release-base-url "$BASE" --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --metadata-out ./rustdesk-update.json --signature-out ./rustdesk-update.json.sig
@@ -79,6 +97,7 @@ jobs:
             --metadata ./rustdesk-update.json --signature ./rustdesk-update.json.sig \
             --artifact "./artifacts/rustdesk-$VERSION-x86_64.exe" --artifact "./artifacts/rustdesk-$VERSION-aarch64.exe" \
             --artifact "./artifacts/rustdesk-$VERSION-aarch64.dmg" --artifact "./artifacts/rustdesk-$VERSION-x86_64.dmg" \
+            $(cat linux-verify.txt) \
             --version "0.0.$BUILD" --release-id "$TAG" --package-id rustdesk --release-base-url "$BASE"
       - name: Pubblica i metadati firmati nella release
         run: gh release upload "$TAG" rustdesk-update.json rustdesk-update.json.sig --repo "$GITHUB_REPOSITORY" --clobber

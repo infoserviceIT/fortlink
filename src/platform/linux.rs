@@ -1287,6 +1287,7 @@ fn force_stop_server() {
 }
 
 pub fn start_os_service() {
+    crate::updater::start_auto_update_linux();
     check_if_stop_service();
     stop_rustdesk_servers();
     start_uinput_service();

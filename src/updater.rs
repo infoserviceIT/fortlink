@@ -1,5 +1,9 @@
 mod artifact;
 mod download;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::start_auto_update_linux;
 
 #[allow(unused_imports)]
 use crate::common::do_check_software_update;
@@ -520,10 +524,8 @@ pub fn check_update_as_root() -> ResultType<bool> {
         log::info!("[root-update] Auto update is disabled, skipping.");
         return Ok(false);
     }
-    if crate::is_custom_client() {
-        log::info!("[root-update] Custom client detected, skipping stock update.");
-        return Ok(false);
-    }
+    // FortLink: e' un client personalizzato ma gli aggiornamenti arrivano dalle sue release
+    // firmate (fortlink_check_update + chiave FortLink), quindi il controllo non va saltato.
     // Clean up only old temp dirs from previous failed updates. The detached
     // installer keeps using its update directory after this process exits and
     // releases the advisory lock, so a newly-started daemon must not remove a

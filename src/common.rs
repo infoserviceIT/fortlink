@@ -2578,6 +2578,12 @@ pub fn fortlink_build() -> u32 {
         .unwrap_or(0)
 }
 
+// FortLink 1.0 (11/12/2026): versione mostrata alle persone, "1.0.<build>". I numeri tecnici
+// restano invariati: 1.5.3 nel protocollo con gli altri PC, "0.0.<build>" negli aggiornamenti.
+pub fn fortlink_versione() -> String {
+    format!("1.0.{}", fortlink_build())
+}
+
 // Legge la build pubblicata da Infoservice (aggiornata dallo script della VPS): se e' piu'
 // nuova imposta l'URL della release GitHub fortlink-b<N>. I file vengono poi accettati solo
 // se i metadati sono firmati con la chiave FortLink (update_metadata.rs) e lo SHA-256 coincide.
