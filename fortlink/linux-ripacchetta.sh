@@ -185,7 +185,7 @@ Requires:   $REQ
 Recommends: $REC
 Provides:   $PRO
 Conflicts:  rustdesk
-Obsoletes:  rustdesk <= 1.5.3
+Obsoletes:  rustdesk <= 1.5.5
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 %global _build_id_links none
