@@ -2579,7 +2579,7 @@ pub fn fortlink_build() -> u32 {
 }
 
 // FortLink 1.0 (11/12/2026): versione mostrata alle persone, "1.0.<build>". I numeri tecnici
-// restano invariati: 1.5.3 nel protocollo con gli altri PC, "0.0.<build>" negli aggiornamenti.
+// restano invariati: 1.5.5 nel protocollo con gli altri PC, "0.0.<build>" negli aggiornamenti.
 pub fn fortlink_versione() -> String {
     format!("1.0.{}", fortlink_build())
 }
@@ -3085,7 +3085,7 @@ pub async fn test_ipv6() -> Option<tokio::task::JoinHandle<()>> {
                         && (ip.segments()[0] & 0xe000) == 0x2000
                     {
                         // only use the first one, on mac, the first one is the stable
-                        // one, the last one is the temporary one. The middle ones are deperecated.
+                        // one, the last one is the temporary one. The middle ones are deprecated.
                         *PUBLIC_IPV6_ADDR.lock().unwrap() =
                             Some((SocketAddr::from((ip, 0)), Instant::now()));
                         log::debug!("Found public IPv6 address locally: {}", ip);
