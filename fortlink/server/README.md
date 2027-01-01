@@ -14,6 +14,18 @@ con la patch `fortlink-hbbs-tcp-register.patch`. Il relay (hbbr) è quello uffic
   non usano la porta 21115), così la rubrica mostra correttamente i PC online.
 - Con WebSocket dietro proxy: IP reale da `X-Real-IP`, mantenendo la porta sorgente.
 
+## Correzioni di sicurezza aggiunte in fl4 (01/01/2027)
+Riprese da rustdesk-server successivo alla 1.1.16:
+- **Permessi imposti da chi si collega** (`a04cdde`, #756): `RequestRelay` viene inoltrata senza
+  permessi, contesto di audit e token. Il protocollo della 1.1.16 non conosce quei campi (9 e 10) e
+  li inoltrava come campi sconosciuti: qui vengono tolti per numero, a differenza di upstream.
+- Riflessione UDP con `PunchHoleSent` e `LocalAddr` (`109d9a2`).
+- ID al massimo di 253 byte e registro delle richieste limitato (`5e37f45`, #713).
+- UUID del relay validato (`44de977`), protobuf 3.7.2 (`0d915e6`, #684), tempo massimo di apertura
+  WebSocket (`474fbc7`, #722).
+
+Prova: `prova-hbbs.py` (istruzioni nel file).
+
 ## Ricostruire il binario
 ```bash
 git clone --branch 1.1.16 --recurse-submodules https://github.com/rustdesk/rustdesk-server.git
