@@ -1,17 +1,106 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index f018be6..7b8e378 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2000,9 +2000,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a3a7c64d9bf75b1b8d981124c14c179074e8caa7dfe7b6a12e6222ddcd0c8f72"
++checksum = "d65a1d4ddae7d8b5de68153b48f6aa3bba8cb002b243dbdbc55a5afbc98f99f4"
+ dependencies = [
+  "bytes",
+  "once_cell",
+@@ -2012,9 +2012,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-codegen"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e26b833f144769a30e04b1db0146b2aaa53fd2fd83acf10a6b5f996606c18144"
++checksum = "5d3976825c0014bbd2f3b34f0001876604fe87e0c86cd8fa54251530f1544ace"
+ dependencies = [
+  "anyhow",
+  "once_cell",
+@@ -2027,9 +2027,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-parse"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "322330e133eab455718444b4e033ebfac7c6528972c784fcde28d2cc783c6257"
++checksum = "b4aeaa1f2460f1d348eeaeed86aea999ce98c1bded6f089ff8514c9d9dbdc973"
+ dependencies = [
+  "anyhow",
+  "indexmap 2.7.0",
+@@ -2043,9 +2043,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "protobuf-support"
+-version = "3.7.1"
++version = "3.7.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b088fd20b938a875ea00843b6faf48579462630015c3788d397ad6a786663252"
++checksum = "3e36c2f31e0a47f9280fb347ef5e461ffcd2c52dd520d8e216b52f93b0b0d7d6"
+ dependencies = [
+  "thiserror",
+ ]
+diff --git a/src/peer.rs b/src/peer.rs
+index 4ca87cf..7f5f3f7 100644
+--- a/src/peer.rs
++++ b/src/peer.rs
+@@ -22,6 +22,9 @@ pub const IP_CHANGE_DUR: u64 = 180;
+ pub const IP_CHANGE_DUR_X2: u64 = IP_CHANGE_DUR * 2;
+ pub const DAY_SECONDS: u64 = 3600 * 24;
+ pub const IP_BLOCK_DUR: u64 = 60;
++// Same bound as the Pro server: a longer id is not a normal RustDesk id or hostname,
++// and every peer entry and punch-request record keeps its own copy.
++pub const MAX_PEER_ID_LEN: usize = 253;
+ 
+ #[derive(Debug, Default, Serialize, Deserialize, Clone)]
+ pub(crate) struct PeerInfo {
+diff --git a/src/relay_server.rs b/src/relay_server.rs
+index 0ec190a..886895e 100644
+--- a/src/relay_server.rs
++++ b/src/relay_server.rs
+@@ -390,6 +390,7 @@ async fn handle_connection(
+     });
+ }
+ 
++/// Prepares a TCP or WebSocket relay stream and begins pairing.
+ async fn make_pair(
+     stream: TcpStream,
+     mut addr: SocketAddr,
+@@ -414,7 +415,7 @@ async fn make_pair(
+             }
+             Ok(response)
+         };
+-        let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
++        let ws_stream = timeout(30_000, tokio_tungstenite::accept_hdr_async(stream, callback)).await??;
+         make_pair_(ws_stream, addr, key, limiter).await;
+     } else {
+         make_pair_(FramedStream::from(stream, addr), addr, key, limiter).await;
 diff --git a/src/rendezvous_server.rs b/src/rendezvous_server.rs
-index dff45eb..2443b47 100644
+index dff45eb..fc8188b 100644
 --- a/src/rendezvous_server.rs
 +++ b/src/rendezvous_server.rs
-@@ -31,7 +31,7 @@ use hbb_common::{
+@@ -31,15 +31,67 @@ use hbb_common::{
      AddrMangle, ResultType,
  };
  use ipnetwork::Ipv4Network;
 -use sodiumoxide::crypto::sign;
 +use sodiumoxide::crypto::{box_, secretbox, sign};
  use std::{
-     collections::HashMap,
+-    collections::HashMap,
++    collections::{HashMap, VecDeque},
      net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-@@ -40,6 +40,58 @@ use std::{
+     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+     sync::Arc,
      time::Instant,
  };
  
@@ -70,7 +159,7 @@ index dff45eb..2443b47 100644
  #[derive(Clone, Debug)]
  enum Data {
      Msg(Box<RendezvousMessage>, SocketAddr),
-@@ -48,12 +100,49 @@ enum Data {
+@@ -48,26 +100,119 @@ enum Data {
  }
  
  const REG_TIMEOUT: i64 = 30_000;
@@ -121,7 +210,78 @@ index dff45eb..2443b47 100644
  type Sender = mpsc::UnboundedSender<Data>;
  type Receiver = mpsc::UnboundedReceiver<Data>;
  static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
-@@ -82,6 +171,9 @@ struct Inner {
+ type RelayServers = Vec<String>;
+ const CHECK_RELAY_TIMEOUT: u64 = 3_000;
+ static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
++const MAX_RELAY_UUID_LEN: usize = 128;
++
++// The peer sends this uuid to whatever relay_server names, so keep control bytes out of it.
++fn validate_relay_uuid(value: &str) -> Result<(), &'static str> {
++    if value.is_empty()
++        || value.len() > MAX_RELAY_UUID_LEN
++        || !value
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
++    {
++        return Err("Invalid relay UUID");
++    }
++    Ok(())
++}
++
++// A peer acknowledging a RequestRelay leaves both fields empty.
++fn validate_relay_response(uuid: &str, relay_server: &str) -> Result<(), &'static str> {
++    if uuid.is_empty() && relay_server.is_empty() {
++        return Ok(());
++    }
++    validate_relay_uuid(uuid)
++}
++
++// FortLink: fields of RequestRelay that this server's protocol does not know. They arrive as
++// unknown fields and would be forwarded as they are.
++const RELAY_CONTROL_PERMISSIONS: u32 = 9;
++const RELAY_CONTROLLED_CONTEXT: u32 = 10;
++
++fn relay_request_for_peer(mut request: RequestRelay, addr: SocketAddr) -> RequestRelay {
++    request.socket_addr = AddrMangle::encode(addr).into();
++    request.token = Default::default();
++    // The peer expects permission overrides and audit context to come from the server.
++    let unknown = request.special_fields.mut_unknown_fields();
++    unknown.remove(RELAY_CONTROL_PERMISSIONS);
++    unknown.remove(RELAY_CONTROLLED_CONTEXT);
++    request
++}
+ 
+ // Store punch hole requests
+ use once_cell::sync::Lazy;
+ use tokio::sync::Mutex as TokioMutex; // differentiate if needed
+ #[derive(Clone)]
+ struct PunchReqEntry { tm: Instant, from_ip: String, to_ip: String, to_id: String }
+-static PUNCH_REQS: Lazy<TokioMutex<Vec<PunchReqEntry>>> = Lazy::new(|| TokioMutex::new(Vec::new()));
++static PUNCH_REQS: Lazy<TokioMutex<VecDeque<PunchReqEntry>>> = Lazy::new(|| TokioMutex::new(VecDeque::new()));
+ const PUNCH_REQ_DEDUPE_SEC: u64 = 60;
++static PUNCH_REQ_MAX: Lazy<usize> =
++    Lazy::new(|| get_arg("MAX_PUNCH_REQUESTS").parse().unwrap_or(100_000));
++
++async fn record_punch_req(from_ip: String, to_ip: String, to_id: String) {
++    let max = *PUNCH_REQ_MAX;
++    if max == 0 { return; }
++    let mut lock = PUNCH_REQS.lock().await;
++    let mut dup = false;
++    for e in lock.iter().rev().take(30) { // only check recent tail subset for speed
++        if e.from_ip == from_ip && e.to_id == to_id {
++            if e.tm.elapsed().as_secs() < PUNCH_REQ_DEDUPE_SEC { dup = true; }
++            break;
++        }
++    }
++    if !dup {
++        if lock.len() >= max { lock.pop_front(); }
++        lock.push_back(PunchReqEntry { tm: Instant::now(), from_ip, to_ip, to_id });
++    }
++}
+ 
+ #[derive(Clone)]
+ struct Inner {
+@@ -82,6 +227,9 @@ struct Inner {
  #[derive(Clone)]
  pub struct RendezvousServer {
      tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
@@ -131,7 +291,7 @@ index dff45eb..2443b47 100644
      pm: PeerMap,
      tx: Sender,
      relay_servers: Arc<RelayServers>,
-@@ -129,6 +221,7 @@ impl RendezvousServer {
+@@ -129,6 +277,7 @@ impl RendezvousServer {
          };
          let mut rs = Self {
              tcp_punch: Arc::new(Mutex::new(HashMap::new())),
@@ -139,7 +299,7 @@ index dff45eb..2443b47 100644
              pm,
              tx: tx.clone(),
              relay_servers: Default::default(),
-@@ -251,7 +344,19 @@ impl RendezvousServer {
+@@ -251,7 +400,19 @@ impl RendezvousServer {
                  }
                  Some(data) = rx.recv() => {
                      match data {
@@ -160,7 +320,16 @@ index dff45eb..2443b47 100644
                          Data::RelayServers0(rs) => { self.parse_relay_servers(&rs); }
                          Data::RelayServers(rs) => { self.relay_servers = Arc::new(rs); }
                      }
-@@ -340,89 +445,9 @@ impl RendezvousServer {
+@@ -325,7 +486,7 @@ impl RendezvousServer {
+             match msg_in.union {
+                 Some(rendezvous_message::Union::RegisterPeer(rp)) => {
+                     // B registered
+-                    if !rp.id.is_empty() {
++                    if !rp.id.is_empty() && rp.id.len() <= MAX_PEER_ID_LEN {
+                         log::trace!("New peer registered: {:?} {:?}", &rp.id, &addr);
+                         self.update_addr(rp.id, addr, socket).await?;
+                         if self.inner.serial > rp.serial {
+@@ -340,99 +501,19 @@ impl RendezvousServer {
                      }
                  }
                  Some(rendezvous_message::Union::RegisterPk(rk)) => {
@@ -237,12 +406,12 @@ index dff45eb..2443b47 100644
 -                                (Instant::now(), HashMap::from([(ip.clone(), 1)])),
 -                            );
 -                        }
--                    }
--                    if changed {
--                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
 +                    if let Some(res) = self.register_pk(rk, addr).await {
 +                        return send_rk_res(socket, addr, res).await;
                      }
+-                    if changed {
+-                        self.pm.update_pk(id, peer, addr, rk.uuid, rk.pk, ip).await;
+-                    }
 -                    let mut msg_out = RendezvousMessage::new();
 -                    msg_out.set_register_pk_response(RegisterPkResponse {
 -                        result: register_pk_response::Result::OK.into(),
@@ -252,7 +421,19 @@ index dff45eb..2443b47 100644
                  }
                  Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                      // UDP PunchHoleRequest is intentionally unsupported.
-@@ -471,6 +496,94 @@ impl RendezvousServer {
+                     // The supported client path sends PunchHoleRequest over TCP/WS.
+                 }
+                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
+-                    self.handle_hole_sent(phs, addr, Some(socket)).await?;
++                    // UDP PunchHoleSent is intentionally unsupported to avoid UDP reflection/amplification
+                 }
+                 Some(rendezvous_message::Union::LocalAddr(la)) => {
+-                    self.handle_local_addr(la, addr, Some(socket)).await?;
++                    // UDP LocalAddr is intentionally unsupported to avoid UDP reflection/amplification
+                 }
+                 Some(rendezvous_message::Union::ConfigureUpdate(mut cu)) => {
+                     if try_into_v4(addr).ip().is_loopback() && cu.serial > self.inner.serial {
+@@ -471,6 +552,94 @@ impl RendezvousServer {
          Ok(())
      }
  
@@ -269,7 +450,7 @@ index dff45eb..2443b47 100644
 +        }
 +        let id = rk.id;
 +        let ip = addr.ip().to_string();
-+        if id.len() < 6 {
++        if id.len() < 6 || id.len() > MAX_PEER_ID_LEN {
 +            return Some(UUID_MISMATCH);
 +        } else if !self.check_ip_blocker(&ip, &id).await {
 +            return Some(TOO_FREQUENT);
@@ -347,7 +528,7 @@ index dff45eb..2443b47 100644
      #[inline]
      async fn handle_tcp(
          &mut self,
-@@ -479,21 +592,30 @@ impl RendezvousServer {
+@@ -479,32 +648,54 @@ impl RendezvousServer {
          addr: SocketAddr,
          key: &str,
          ws: bool,
@@ -371,7 +552,15 @@ index dff45eb..2443b47 100644
                      allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                      return true;
                  }
-                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+-                Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
++                Some(rendezvous_message::Union::RequestRelay(rf)) => {
++                    if let Err(err) = validate_relay_uuid(&rf.uuid) {
++                        log::warn!(
++                            "Drop RequestRelay from {addr}: {err} (length {})",
++                            rf.uuid.len()
++                        );
++                        return false;
++                    }
                      // there maybe several attempt, so sink can be none
 -                    if let Some(sink) = sink.take() {
 -                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
@@ -382,7 +571,26 @@ index dff45eb..2443b47 100644
                      }
                      if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                          let mut msg_out = RendezvousMessage::new();
-@@ -530,6 +652,26 @@ impl RendezvousServer {
+-                        rf.socket_addr = AddrMangle::encode(addr).into();
+-                        msg_out.set_request_relay(rf);
++                        msg_out.set_request_relay(relay_request_for_peer(rf, addr));
+                         let peer_addr = peer.read().await.socket_addr;
+                         self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+                     }
+                     return true;
+                 }
+                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
++                    if let Err(err) = validate_relay_response(&rr.uuid, &rr.relay_server) {
++                        log::warn!(
++                            "Drop RelayResponse from {addr}: {err} (length {})",
++                            rr.uuid.len()
++                        );
++                        return false;
++                    }
+                     let addr_b = AddrMangle::decode(&rr.socket_addr);
+                     rr.socket_addr = Default::default();
+                     let id = rr.id();
+@@ -530,6 +721,26 @@ impl RendezvousServer {
                  Some(rendezvous_message::Union::LocalAddr(la)) => {
                      allow_err!(self.handle_local_addr(la, addr, None).await);
                  }
@@ -409,7 +617,7 @@ index dff45eb..2443b47 100644
                  Some(rendezvous_message::Union::TestNatRequest(tar)) => {
                      let mut msg_out = RendezvousMessage::new();
                      let mut res = TestNatResponse {
-@@ -545,14 +687,32 @@ impl RendezvousServer {
+@@ -545,14 +756,32 @@ impl RendezvousServer {
                      msg_out.set_test_nat_response(res);
                      Self::send_to_sink(sink, msg_out).await;
                  }
@@ -444,7 +652,34 @@ index dff45eb..2443b47 100644
                  }
                  _ => {}
              }
-@@ -818,12 +978,34 @@ impl RendezvousServer {
+@@ -709,20 +938,12 @@ impl RendezvousServer {
+             }
+             
+             // record punch hole request (from addr -> peer id/peer_addr)
+-            {
+-                let from_ip = try_into_v4(addr).ip().to_string();
+-                let to_ip = try_into_v4(peer_addr).ip().to_string();
+-                let to_id_clone = id.clone();
+-                let mut lock = PUNCH_REQS.lock().await;
+-                let mut dup = false;
+-                for e in lock.iter().rev().take(30) { // only check recent tail subset for speed
+-                    if e.from_ip == from_ip && e.to_id == to_id_clone {
+-                        if e.tm.elapsed().as_secs() < PUNCH_REQ_DEDUPE_SEC { dup = true; }
+-                        break;
+-                    }
+-                }
+-                if !dup { lock.push(PunchReqEntry { tm: Instant::now(), from_ip, to_ip, to_id: to_id_clone }); }
+-            }
++            record_punch_req(
++                try_into_v4(addr).ip().to_string(),
++                try_into_v4(peer_addr).ip().to_string(),
++                id.clone(),
++            )
++            .await;
+ 
+             let mut msg_out = RendezvousMessage::new();
+             let peer_is_lan = self.is_lan(peer_addr);
+@@ -818,12 +1039,34 @@ impl RendezvousServer {
          });
      }
  
@@ -480,7 +715,15 @@ index dff45eb..2443b47 100644
                          allow_err!(s.send(Bytes::from(bytes)).await);
                      }
                      Sink::Ws(ws) => {
-@@ -1149,6 +1331,8 @@ impl RendezvousServer {
+@@ -1140,6 +1383,7 @@ impl RendezvousServer {
+         });
+     }
+ 
++    /// Processes rendezvous messages on an accepted TCP or WebSocket connection.
+     #[inline]
+     async fn handle_listener_inner(
+         &mut self,
+@@ -1149,6 +1393,8 @@ impl RendezvousServer {
          ws: bool,
      ) -> ResultType<()> {
          let mut sink;
@@ -489,7 +732,7 @@ index dff45eb..2443b47 100644
          if ws {
              use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
              let callback = |req: &Request, response: Response| {
-@@ -1158,10 +1342,14 @@ impl RendezvousServer {
+@@ -1158,35 +1404,138 @@ impl RendezvousServer {
                      .or_else(|| headers.get("X-Forwarded-For"))
                      .and_then(|header_value| header_value.to_str().ok());
                  if let Some(ip) = real_ip {
@@ -506,8 +749,9 @@ index dff45eb..2443b47 100644
                      }
                  }
                  Ok(response)
-@@ -1169,24 +1357,123 @@ impl RendezvousServer {
-             let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
+             };
+-            let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
++            let ws_stream = timeout(30_000, tokio_tungstenite::accept_hdr_async(stream, callback)).await??;
              let (a, mut b) = ws_stream.split();
              sink = Some(Sink::Ws(a));
 -            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
@@ -641,3 +885,122 @@ index dff45eb..2443b47 100644
          }
          log::debug!("Tcp connection from {:?} closed", addr);
          Ok(())
+@@ -1361,3 +1710,78 @@ async fn create_tcp_listener(port: i32) -> ResultType<TcpListener> {
+     log::debug!("listen on tcp {:?}", s.local_addr());
+     Ok(s)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn forwarded_relay_request_omits_token_permissions_and_audit_context() {
++        const SWITCH_CODE: u32 = 11;
++        let addr = (Ipv4Addr::LOCALHOST, 12345).into();
++        let mut request = RequestRelay::new();
++        request.uuid = "relay-session".into();
++        request.token = "test-token".into();
++        let unknown = request.special_fields.mut_unknown_fields();
++        // ControlPermissions { permissions: 2 } and ControlledContext { conn_audit_ref: "ref" }
++        unknown.add_length_delimited(RELAY_CONTROL_PERMISSIONS, vec![0x08, 0x02]);
++        unknown.add_length_delimited(RELAY_CONTROLLED_CONTEXT, b"\x0a\x03ref".to_vec());
++        unknown.add_length_delimited(SWITCH_CODE, b"code".to_vec());
++        let request = RequestRelay::parse_from_bytes(&request.write_to_bytes().unwrap()).unwrap();
++        assert!(request.special_fields.unknown_fields().get(RELAY_CONTROL_PERMISSIONS).is_some());
++
++        let sent = relay_request_for_peer(request, addr).write_to_bytes().unwrap();
++        let forwarded = RequestRelay::parse_from_bytes(&sent).unwrap();
++        let unknown = forwarded.special_fields.unknown_fields();
++        assert!(forwarded.token.is_empty());
++        assert!(unknown.get(RELAY_CONTROL_PERMISSIONS).is_none());
++        assert!(unknown.get(RELAY_CONTROLLED_CONTEXT).is_none());
++        assert!(unknown.get(SWITCH_CODE).is_some());
++        assert_eq!(forwarded.uuid, "relay-session");
++        assert_eq!(AddrMangle::decode(&forwarded.socket_addr), addr);
++    }
++
++    #[test]
++    fn relay_uuid_validation() {
++        let uuid = "e4c181d0-41c7-4ae6-8ef0-36581b6b2b12";
++        assert_eq!(validate_relay_response(uuid, "relay.example"), Ok(()));
++        assert_eq!(validate_relay_response("", ""), Ok(()));
++        let max_len = "a".repeat(128);
++        for value in [
++            uuid,
++            "E4C181D0-41C7-4AE6-8EF0-36581B6B2B12",
++            "01890a5d-ac96-774b-bcce-b302099a8057",
++            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
++            max_len.as_str(),
++        ] {
++            assert_eq!(validate_relay_uuid(value), Ok(()), "rejected {value:?}");
++        }
++        let too_long = "a".repeat(129);
++        for value in ["", "\r\nPING\r\n", "a b", "a\0", "é", too_long.as_str()] {
++            assert!(validate_relay_uuid(value).is_err(), "accepted {value:?}");
++            assert!(validate_relay_response(value, "relay.example").is_err());
++        }
++    }
++
++    #[hbb_common::tokio::test]
++    async fn punch_reqs_bounded() {
++        let max = *PUNCH_REQ_MAX;
++        // 31 ids keep every request just outside the 30-entry dedupe window;
++        // one request at least, so MAX_PUNCH_REQUESTS=0 is exercised too
++        for i in 0..(max * 2).max(1) {
++            record_punch_req(
++                "1.2.3.4".to_owned(),
++                "5.6.7.8".to_owned(),
++                format!("peer{}", i % 31),
++            )
++            .await;
++        }
++        let lock = PUNCH_REQS.lock().await;
++        assert_eq!(lock.len(), max);
++        if max > 0 {
++            // the oldest half is evicted and the newest kept
++            assert_eq!(lock.front().unwrap().to_id, format!("peer{}", max % 31));
++            assert_eq!(lock.back().unwrap().to_id, format!("peer{}", (max * 2 - 1) % 31));
++        }
++    }
++}
+diff --git a/tests/protobuf_recursion.rs b/tests/protobuf_recursion.rs
+new file mode 100644
+index 0000000..e45be85
+--- /dev/null
++++ b/tests/protobuf_recursion.rs
+@@ -0,0 +1,34 @@
++use hbb_common::{protobuf::Message, rendezvous_proto::RendezvousMessage};
++use std::process::Command;
++
++const CHILD_ENV: &str = "RUSTDESK_PROTOBUF_RECURSION_CHILD";
++const CHILD_COMPLETION_SENTINEL: &str = "protobuf_recursion_child_completed";
++const TEST_NAME: &str = "deeply_nested_unknown_groups_are_rejected_without_aborting";
++
++#[test]
++fn deeply_nested_unknown_groups_are_rejected_without_aborting() {
++    if std::env::var_os(CHILD_ENV).is_some() {
++        const DEPTH: usize = 300_000;
++        let mut input = vec![0x0b; DEPTH];
++        input.extend(std::iter::repeat(0x0c).take(DEPTH));
++
++        assert!(RendezvousMessage::parse_from_bytes(&input).is_err());
++        println!("{CHILD_COMPLETION_SENTINEL}");
++        return;
++    }
++
++    let output = Command::new(std::env::current_exe().expect("locate the test binary"))
++        .args(["--exact", TEST_NAME, "--nocapture"])
++        .env(CHILD_ENV, "1")
++        .output()
++        .expect("run the recursive-input check in an isolated process");
++
++    let stdout = String::from_utf8_lossy(&output.stdout);
++    assert!(
++        output.status.success() && stdout.lines().any(|line| line == CHILD_COMPLETION_SENTINEL),
++        "child parser check did not complete successfully (status: {}):\nstdout:\n{}\nstderr:\n{}",
++        output.status,
++        stdout,
++        String::from_utf8_lossy(&output.stderr)
++    );
++}
